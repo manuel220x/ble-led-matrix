@@ -1,130 +1,136 @@
-# Matriz LED RGB 32x32 BLE (`IDM-*` / Placa `TR2306H101-7`) — Documentación de Ingeniería Inversa y PoC
+# 32x32 BLE RGB LED Matrix (`IDM-*` / PCB `TR2306H101-7`) — Reverse Engineering & PoC
 
-Documentación técnica completa de la Fase 1 (descubrimiento BLE, protocolo GATT confirmado, payloads validados y herramienta CLI/PoC en Python con `uv` y `bleak`), lista para la migración en la **Fase 2 a Orange Pi 4 Pro (Home Assistant)** (ver [`agent-handover.md`](./agent-handover.md)).
+Complete technical documentation and Proof-of-Concept toolkit from **Phase 1** (BLE discovery, confirmed GATT protocol, validated payloads, and Python CLI/PoC built with `uv`, `bleak`, `Pillow`, and `idotmatrix-api-client`), ready for **Phase 2 migration to Orange Pi 4 Pro & Home Assistant** (see [`agent-handover.md`](./agent-handover.md)).
 
 ---
 
-## 1. Identificación de Hardware y BLE
+## 1. Hardware & BLE Identification
 
-* **Placa PCB:** `TR2306H101-7`
-* **Microcontrolador BLE:** JieLi (arquitectura dual-service GATT `0x00FA` + `0xAE00`)
-* **Drivers de Matriz:** Columnas `SM16208SJ` + Multiplexores de Fila `SM5166PF` (32x32 píxeles RGB)
-* **Nombre BLE Anunciado (`local_name`):** `IDM-<XXXXXX>` (prefijo `IDM-` + últimos 3 bytes hexadecimales de la MAC)
-* **Dirección MAC:** Configurable mediante variable de entorno `BLE_MATRIX_MAC`, archivo local `.env` o `~/.config/ble-led-matrix/config.env` (si no se define, el script descubre automáticamente el primer dispositivo `IDM-*` cercano).
+* **PCB Marking:** `TR2306H101-7`
+* **BLE Microcontroller:** JieLi (dual-service GATT architecture: `0x00FA` + `0xAE00`)
+* **Matrix Drivers:** `SM16208SJ` column drivers + `SM5166PF` row multiplexers (32x32 RGB pixels)
+* **Advertised BLE Name (`local_name`):** `IDM-<XXXXXX>` (`IDM-` prefix + last 3 hex bytes of the BLE MAC)
+* **BLE MAC Address:** Loaded dynamically from `BLE_MATRIX_MAC` environment variable, local `.env`, or `~/.config/ble-led-matrix/config.env` (if unset, the script automatically discovers the first nearby `IDM-*` device).
 * **Manufacturer Data:**
   * Company ID: `0x5254` (`21076` decimal, ASCII `"RT"`)
-  * Payload de anuncio: `00 70 03 04 0c 00 01 04`
-* **Información reportada por el Firmware (vía comando `SET_TIME` `01 80`):**
-  * **Versión de Firmware:** `4.12` (`0x04`, `0x0C`)
-  * **Screen Type:** `3` (`ScreenSize.SIZE_32x32` — Matriz 32x32)
-  * **Protección por contraseña:** `False` (`0x00`)
-  * **MTU Negociado en Linux (BlueZ):** `512 bytes` (tamaño máximo de paquete de escritura sin respuesta: `509 bytes`)
+  * Advertisement payload: `00 70 03 04 0c 00 01 04`
+* **Device Info Reported by Firmware (via `SET_TIME` `01 80` command):**
+  * **Firmware Version:** `4.12` (`0x04`, `0x0C`)
+  * **Screen Type:** `3` (`ScreenSize.SIZE_32x32` — 32x32 matrix)
+  * **Password Protected:** `False` (`0x00`)
+  * **Negotiated BLE MTU on Linux (BlueZ):** `512 bytes` (max unacknowledged GATT write payload: `509 bytes`)
 
 ---
 
-## 2. Tabla GATT (Servicios y Características)
+## 2. GATT Table (Services & Characteristics)
 
-| Servicio UUID | Característica UUID | Handle | Propiedades | Descripción y Uso |
+| Service UUID | Characteristic UUID | Handle | Properties | Role & Description |
 | :--- | :--- | :--- | :--- | :--- |
-| `000000fa-0000-1000-8000-00805f9b34fb` | **`0000fa02-0000-1000-8000-00805f9b34fb`** | `0x0005` | `write-without-response`, `write` | **Canal TX Principal:** Todos los comandos de control y transferencia de bloques (texto, PNG, DIY RGB, GIF) se escriben en esta característica. |
-| `000000fa-0000-1000-8000-00805f9b34fb` | **`0000fa03-0000-1000-8000-00805f9b34fb`** | `0x0008` | `notify` (CCCD `0x000a`) | **Canal RX de Notificaciones (ACK):** El panel envía confirmaciones de cada comando y control de flujo por cada bloque de 4 KB subido. |
-| `0000ae00-0000-1000-8000-00805f9b34fb` | `0000ae01-0000-1000-8000-00805f9b34fb` | `0x0081` | `write-without-response` | Canal secundario propietario del SDK JieLi (OTA / diagnóstico interno, no requerido para control de pantalla). |
-| `0000ae00-0000-1000-8000-00805f9b34fb` | `0000ae02-0000-1000-8000-00805f9b34fb` | `0x0083` | `notify` (CCCD `0x0085`) | Notificaciones del canal secundario JieLi. |
+| `000000fa-0000-1000-8000-00805f9b34fb` | **`0000fa02-0000-1000-8000-00805f9b34fb`** | `0x0005` | `write-without-response`, `write` | **Primary TX Channel:** All control commands and chunked transfers (text, PNG, DIY RGB, GIF) are written here. |
+| `000000fa-0000-1000-8000-00805f9b34fb` | **`0000fa03-0000-1000-8000-00805f9b34fb`** | `0x0008` | `notify` (CCCD `0x000a`) | **Primary RX / ACK Notification Channel:** Emits command acknowledgments, device metadata, and 4 KB chunk flow-control status codes. |
+| `0000ae00-0000-1000-8000-00805f9b34fb` | `0000ae01-0000-1000-8000-00805f9b34fb` | `0x0081` | `write-without-response` | Secondary JieLi vendor-specific write channel (OTA / internal SDK diagnostics; not used for display control). |
+| `0000ae00-0000-1000-8000-00805f9b34fb` | `0000ae02-0000-1000-8000-00805f9b34fb` | `0x0083` | `notify` (CCCD `0x0085`) | Secondary JieLi vendor-specific notification channel. |
 
 ---
 
-## 3. Protocolo Confirmado y Payloads Validados
+## 3. Confirmed Protocol & Validated Payloads
 
-Todos los paquetes enviados a `0000fa02-0000-1000-8000-00805f9b34fb` siguen una estructura de encabezado en **Little-Endian**:
-`[Length_LSB, Length_MSB, Opcode, Subcommand, ...Payload]` donde `Length` es el tamaño total del mensaje en bytes.
+All packets written to `0000fa02-0000-1000-8000-00805f9b34fb` use a **Little-Endian** header format:
+`[Length_LSB, Length_MSB, Opcode, Subcommand, ...Payload]` where `Length` is the total message size in bytes.
 
-### 3.1. Comandos de Control Directo
+### 3.1. Direct Control Commands
 
-| Función | Payload TX (Hex) | Notificación RX en `fa03` (Hex) | Detalles de Parámetros |
+| Feature | TX Payload (Hex) | RX Notification on `fa03` (Hex) | Parameter Details |
 | :--- | :--- | :--- | :--- |
-| **Sync RTC + Info Dispositivo** | `0b 00 01 80 <YY> <MM> <DD> <WD> <hh> <mm> <ss>` | `09 00 01 80 04 0c 01 03 00` | `YY`=Año%100, `WD`=Día semana (1=Lun..7=Dom). RX devuelve: FW `4.12` (`04 0c`), switch `01`, screen_type `03` (32x32), pwd `00`. |
-| **Encender Pantalla (ON)** | `05 00 07 01 01` | `05 00 07 01 01` |Último byte `01` = Encendido. |
-| **Apagar Pantalla (OFF)** | `05 00 07 01 00` | `05 00 07 01 00` | Último byte `00` = Apagado. |
-| **Ajustar Brillo (5–100%)** | `05 00 04 80 <BR>` | `05 00 04 80 01` | `<BR>` entre `0x05` (5%) y `0x64` (100%). Ej.: `1e` (30%), `4b` (75%), `64` (100%). |
-| **Rotar Pantalla 180°** | `05 00 06 80 <FLIP>` | `05 00 06 80 01` | `<FLIP>`: `00` = Normal, `01` = Rotado 180°. |
-| **Congelar Pantalla** | `04 00 03 00` | `05 00 03 00 01` | Alterna pausa/reproducción de animación. |
-| **Color Sólido Pantalla Completa** | `07 00 02 02 <R> <G> <B>` | `05 00 02 02 01` | `<R> <G> <B>` de `0x00` a `0xFF`. |
-| **Pintar Píxel(es) (Modo Graffiti)** | `<LEN_LO> <LEN_HI> 05 01 00 <R> <G> <B> <X1> <Y1> ...` | *(Sin ACK o `05 00 05 01 01`)* | Permite pintar 1 píxel (`0a 00 05 01 00 FF 00 00 0F 0F`) o hasta 255 coordenadas `(X, Y)` del mismo color `(R, G, B)` en un solo paquete. |
-| **Modo Reloj Integrado** | `08 00 06 01 <FLAGS> <R> <G> <B>` | `05 00 06 01 01` | `<FLAGS>` = `style (0..7) \| (0x80 si fecha) \| (0x40 si 24h)`. |
-| **Entrar a Modo DIY Dibujo** | `05 00 04 01 <MODE>` | `05 00 04 01 01` | `<MODE>`: `01` = Habilitar DIY, `00` = Salir DIY. |
+| **Sync RTC + Get Device Info** | `0b 00 01 80 <YY> <MM> <DD> <WD> <hh> <mm> <ss>` | `09 00 01 80 04 0c 01 03 00` | `YY`=Year%100, `WD`=Weekday (1=Mon..7=Sun). RX returns: FW `4.12` (`04 0c`), switch `01`, screen_type `03` (32x32), pwd `00`. |
+| **Screen Power ON** | `05 00 07 01 01` | `05 00 07 01 01` | Last byte `01` = ON. |
+| **Screen Power OFF** | `05 00 07 01 00` | `05 00 07 01 00` | Last byte `00` = OFF. |
+| **Set Brightness (5–100%)** | `05 00 04 80 <BR>` | `05 00 04 80 01` | `<BR>` from `0x05` (5%) to `0x64` (100%). E.g., `1e` (30%), `4b` (75%), `64` (100%). |
+| **Flip Screen 180°** | `05 00 06 80 <FLIP>` | `05 00 06 80 01` | `<FLIP>`: `00` = Normal, `01` = Rotated 180°. |
+| **Freeze / Pause Screen** | `04 00 03 00` | `05 00 03 00 01` | Toggles animation pause/resume. |
+| **Fullscreen Solid RGB Color** | `07 00 02 02 <R> <G> <B>` | `05 00 02 02 01` | `<R> <G> <B>` from `0x00` to `0xFF`. |
+| **Draw Pixel(s) (Graffiti Mode)** | `<LEN_LO> <LEN_HI> 05 01 00 <R> <G> <B> <X1> <Y1> ...` | *(No ACK or `05 00 05 01 01`)* | Draws a single pixel (`0a 00 05 01 00 FF 00 00 0F 0F`) or up to 255 `(X, Y)` coordinates of the same `(R, G, B)` color in one packet. |
+| **Built-in Clock Mode** | `08 00 06 01 <FLAGS> <R> <G> <B>` | `05 00 06 01 01` | `<FLAGS>` = `style (0..7) \| (0x80 if show_date) \| (0x40 if 24h)`. |
+| **Toggle DIY Draw Mode** | `05 00 04 01 <MODE>` | `05 00 04 01 01` | `<MODE>`: `01` = Enable DIY mode, `00` = Disable DIY mode. |
 
-### 3.2. Transferencias Multi-Bloque (Texto, Imágenes PNG/RGB y GIFs)
+### 3.2. Multi-Chunk Transfers (Text, PNG/RGB Images, and Animated GIFs)
 
-Para payloads grandes, el protocolo divide los datos en **chunks lógicos de 4096 bytes**, les antepone una cabecera de **16 bytes** (o 9 bytes en DIY Raw RGB), y fragmenta cada chunk en paquetes BLE de hasta **509 bytes** (con 20 ms de pausa entre escrituras GATT):
+For larger payloads, the protocol splits the payload into **4096-byte logical chunks**, prepends a **16-byte header** (or 9-byte header in DIY Raw RGB mode), and segments each 4 KB chunk into BLE packets of up to **509 bytes** (paced at `20 ms` intervals between BLE writes):
 
-* **Cabecera de 16 bytes:**
-  * `Bytes 0..1`: Longitud del chunk actual + 16 (`uint16_le`)
-  * `Byte 2`: Tipo de transferencia (`0x01` = GIF animado, `0x02` = Imagen estática PNG, `0x03` = Texto con bitmaps)
+* **16-Byte Chunk Header Structure:**
+  * `Bytes 0..1`: Current chunk length + 16 (`uint16_le`)
+  * `Byte 2`: Transfer type (`0x01` = Animated GIF, `0x02` = Static PNG Image, `0x03` = Scrolling Text Bitmaps)
   * `Byte 3`: `0x00`
-  * `Byte 4`: Flag de continuación (`0x00` para el primer chunk de 4 KB, `0x02` para chunks subsiguientes)
-  * `Bytes 5..8`: Longitud total del payload completo (`uint32_le`)
-  * `Bytes 9..12`: Checksum `CRC32` del payload completo (`uint32_le`)
-  * `Bytes 13..15`: Metadatos de visualización / slot (`00 00 0C` para texto, `05 00 0D` para mostrar imagen/GIF inmediatamente)
-* **Notificaciones de Control de Flujo en `0000fa03`:**
-  * `05 00 <TYPE> 00 01`: Chunk de 4 KB recibido correctamente, listo para el siguiente chunk.
-  * `05 00 <TYPE> 00 03`: Transferencia completa finalizada y renderizada en pantalla (confirmado en nuestras pruebas para Texto `0500030003`, PNG `0500020003` y GIF `0500010003`).
+  * `Byte 4`: Continuation flag (`0x00` for the first 4 KB chunk, `0x02` for subsequent chunks)
+  * `Bytes 5..8`: Total uncompressed payload length (`uint32_le`)
+  * `Bytes 9..12`: `CRC32` checksum of the entire payload (`uint32_le`)
+  * `Bytes 13..15`: Display time / slot metadata (`00 00 0C` for text, `05 00 0D` to display an image/GIF immediately)
+* **Flow-Control Notifications on `0000fa03`:**
+  * `05 00 <TYPE> 00 01`: 4 KB chunk received OK; ready for the next 4 KB chunk.
+  * `05 00 <TYPE> 00 03`: Full transfer completed, verified, and rendered on screen (hardware-verified for Text `0500030003`, PNG `0500020003`, and GIF `0500010003`).
 
 ---
 
-## 4. Uso del Proyecto y Script PoC (`uv`)
+## 4. Setup & PoC Usage (`uv`)
 
-El entorno se encuentra en `/home/manuel/idotmatrix-poc` y utiliza `uv` con `bleak`, `pillow` e `idotmatrix-api-client` (fork mantenido que corrige el manejo de ACKs GATT, fuentes empaquetadas y reconexión automática).
+This project uses `uv` for fast, isolated Python dependency management (`bleak`, `pillow`, and `idotmatrix-api-client`).
 
-### Comandos de Prueba Rápidos
+### Configuration (`.env` or `~/.config/ble-led-matrix/config.env`)
+
+Set your device's BLE MAC address in `.env` or `~/.config/ble-led-matrix/config.env` (see [`.env.example`](./.env.example)):
+
+```env
+BLE_MATRIX_MAC='AA:BB:CC:DD:EE:FF'
+```
+
+### Quick Test Commands
 
 ```bash
-cd /home/manuel/idotmatrix-poc
+# Install dependencies in an isolated .venv
+uv sync
 
-# 1. Escanear dispositivos BLE cercanos e identificar la matriz
+# 1. Scan for nearby BLE devices and highlight IDM-* candidates
 uv run python poc_matrix.py scan
 
-# 2. Inspeccionar la tabla GATT completa del panel
+# 2. Inspect the full GATT service and characteristic table
 uv run python poc_matrix.py gatt
 
-# 3. Consultar firmware (4.12), tipo de pantalla (32x32) y sincronizar hora
+# 3. Query firmware version (4.12), screen type (32x32), and sync RTC clock
 uv run python poc_matrix.py info
 
-# 4. Encender y apagar la pantalla
+# 4. Turn screen ON / OFF
 uv run python poc_matrix.py power on
 uv run python poc_matrix.py power off
 
-# 5. Ajustar brillo (5 a 100%)
+# 5. Adjust brightness (5 to 100%)
 uv run python poc_matrix.py brightness 80
 
-# 6. Pintar colores sólidos
+# 6. Paint solid fullscreen RGB colors
 uv run python poc_matrix.py color red
 uv run python poc_matrix.py color "#00FF88"
 
-# 7. Pintar un píxel individual (X, Y, Color) o patrón multi-píxel
+# 7. Paint individual pixel(s) (X, Y, Color) or multi-pixel patterns
 uv run python poc_matrix.py pixel 15 15 yellow
 uv run python poc_matrix.py pixels-demo
 
-# 8. Enviar texto en scroll con color, velocidad y modo
-uv run python poc_matrix.py text "HOLA ORANGE PI" --color cyan --speed 85 --mode marquee
+# 8. Send scrolling text with color, speed, and animation mode
+uv run python poc_matrix.py text "HELLO ORANGE PI" --color cyan --speed 85 --mode marquee
 
-# 9. Generar con Pillow y enviar imágenes de prueba 32x32 (testcard, heart, ha)
+# 9. Generate on-the-fly with Pillow and upload 32x32 test images (testcard, heart, ha)
 uv run python poc_matrix.py image --pattern testcard
 uv run python poc_matrix.py image --pattern ha
 uv run python poc_matrix.py image --pattern heart
 
-# 10. Generar con Pillow y enviar un GIF animado 32x32
+# 10. Generate on-the-fly with Pillow and upload a 32x32 animated plasma GIF
 uv run python poc_matrix.py gif
 
-# 11. Ejecutar la suite completa de validación o el menú interactivo
+# 11. Run the complete validation suite or launch the interactive CLI menu
 uv run python poc_matrix.py demo-all
 uv run python poc_matrix.py interactive
 ```
 
 ---
 
-## 5. Notas para Fase 2 (Migración a Orange Pi 4 Pro + Home Assistant)
+## 5. Phase 2 Notes (Orange Pi 4 Pro + Home Assistant)
 
-1. **Portabilidad:** Todo el código en `poc_matrix.py` es Python puro asíncrono (`asyncio` + `bleak` + `Pillow` + `idotmatrix-api-client`), sin dependencias de X11/Wayland, listo para correr en ARM64 (`aarch64`) sobre la Orange Pi 4 Pro.
-2. **Integración con Home Assistant:**
-   * `IDotMatrixClient` acepta directamente un objeto `BLEDevice` proveniente del scanner Bluetooth nativo de Home Assistant o de un proxy ESPHome (`ble_device=...`, `install_signal_handlers=False`), evitando conflictos de escaneo con `org.bluez.Error.InProgress`.
-   * Si en algún momento el adaptador HCI de Linux queda con un escaneo bloqueado (`InProgress`), basta con ejecutar `sudo hciconfig hci0 reset && sudo systemctl restart bluetooth`.
+See [`agent-handover.md`](./agent-handover.md) for the complete architecture, environment checks, and step-by-step instructions to wire this matrix into Home Assistant on the Orange Pi 4 Pro.

@@ -34,12 +34,12 @@ To keep the public repository free of device-specific MAC addresses, `poc_matrix
 4. User config file: `~/.config/ble-led-matrix/config.env`
 5. **Fallback:** Automatic BLE scan for the first advertising `IDM-*` device.
 
-### Step 1 on the Orange Pi 4 Pro: Configure or Verify the MAC
+### Step 1 on the Orange Pi 4 Pro: Verify Environment & BLE Connectivity
 
-Check if the user has already created `~/.config/ble-led-matrix/config.env` or `.env`. If not, you can either copy `.env.example` or run a scan:
+The user has already configured `BLE_MATRIX_MAC` on the Orange Pi 4 Pro (check `~/.config/ble-led-matrix/config.env`, `<repo_root>/.env`, or the `BLE_MATRIX_MAC` environment variable).Note: If the user created `~/config/...` instead of `~/.config/...`, check both `~/config` and `~/.config`!
 
 ```bash
-# 1. Sync environment with uv (works natively on Python >= 3.11 / aarch64)
+# 1. Sync environment with uv (works natively on Python >= 3.12 / aarch64)
 uv sync
 
 # 2. Scan for the matrix from the Orange Pi 4 Pro's Bluetooth adapter
@@ -48,7 +48,7 @@ uv run python poc_matrix.py scan
 # 3. Verify connectivity and RTC sync (reads .env / ~/.config/ble-led-matrix/config.env or auto-discovers)
 uv run python poc_matrix.py info
 
-# 4. Run a quick visual test
+# 4. Run a quick visual test (displays the 32x32 Home Assistant icon)
 uv run python poc_matrix.py image --pattern ha
 ```
 

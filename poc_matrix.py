@@ -34,6 +34,9 @@ ASSETS_DIR = Path(__file__).parent / "assets"
 CONFIG_PATHS = [
     Path(__file__).parent / ".env",
     Path.home() / ".config" / "ble-led-matrix" / "config.env",
+    Path.home() / ".config" / "ble-led-matrix" / ".env",
+    Path.home() / "config" / "ble-led-matrix" / "config.env",
+    Path.home() / "config" / "ble-led-matrix" / ".env",
 ]
 
 
