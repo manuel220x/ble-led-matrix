@@ -1,0 +1,11 @@
+[project]
+name = "ble-led-matrix"
+version = "0.1.0"
+description = "BLE controller and PoC for 32x32 RGB LED Matrix (iDotMatrix / JieLi TR2306H101-7)"
+readme = "README.md"
+requires-python = ">=3.12,<3.15"
+dependencies = [
+    "bleak>=3.1.0",
+    "idotmatrix-api-client>=1.1.0",
+    "pillow>=11.0.0",
+]
