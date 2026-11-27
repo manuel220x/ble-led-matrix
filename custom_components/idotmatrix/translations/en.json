@@ -1,0 +1,26 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect iDotMatrix 32x32 LED Matrix",
+        "description": "Select a discovered iDotMatrix BLE panel or enter its Bluetooth MAC address.",
+        "data": {
+          "mac_address": "Bluetooth MAC Address",
+          "name": "Device Name"
+        }
+      },
+      "bluetooth_confirm": {
+        "title": "iDotMatrix LED Matrix Discovered",
+        "description": "Do you want to set up {name} ({mac_address})?"
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect to the matrix over Bluetooth.",
+      "invalid_mac": "Invalid Bluetooth MAC address format (expected AA:BB:CC:DD:EE:FF)."
+    },
+    "abort": {
+      "already_configured": "This iDotMatrix panel is already configured.",
+      "not_supported": "Only connectable IDM-* devices are supported."
+    }
+  }
+}

@@ -1,0 +1,81 @@
+- id: idotmatrix_rotate_timer
+  alias: "iDotMatrix: Advance Screen Every 5 Minutes"
+  description: Rotate the active 32x32 LED matrix dashboard screen every 5 minutes while the panel is on.
+  triggers:
+    - trigger: time_pattern
+      minutes: "/5"
+  conditions:
+    - condition: state
+      entity_id: light.idotmatrix_32x32
+      state: "on"
+  actions:
+    - action: input_select.select_next
+      target:
+        entity_id: input_select.idotmatrix_active_screen
+      data:
+        cycle: true
+  mode: single
+
+- id: idotmatrix_render_active_screen
+  alias: "iDotMatrix: Render Active Dashboard Screen"
+  description: Render the currently selected dashboard screen and live-refresh when its source sensor updates.
+  triggers:
+    - trigger: state
+      entity_id: input_select.idotmatrix_active_screen
+      id: screen_changed
+    - trigger: homeassistant
+      event: start
+      id: ha_start
+    - trigger: state
+      entity_id:
+        - sensor.estancia_bambu_printer_print_progress
+        - sensor.estancia_bambu_printer_print_status
+      id: printer_update
+    - trigger: state
+      entity_id: sensor.plant_temperature
+      id: temp_update
+  conditions:
+    - condition: state
+      entity_id: light.idotmatrix_32x32
+      state: "on"
+    - condition: template
+      value_template: >-
+        {% if trigger.id == 'printer_update' %}
+          {{ is_state('input_select.idotmatrix_active_screen', 'printer') }}
+        {% elif trigger.id == 'temp_update' %}
+          {{ is_state('input_select.idotmatrix_active_screen', 'temperature') }}
+        {% else %}
+          true
+        {% endif %}
+  actions:
+    - if:
+        - condition: template
+          value_template: "{{ trigger.id == 'ha_start' }}"
+      then:
+        - delay: "00:00:25"
+    - if:
+        - condition: template
+          value_template: "{{ trigger.id in ['printer_update', 'temp_update'] }}"
+      then:
+        - delay: "00:00:03"
+    - choose:
+        - conditions:
+            - condition: state
+              entity_id: input_select.idotmatrix_active_screen
+              state: "printer"
+          sequence:
+            - action: idotmatrix.show_printer_status
+              data:
+                status_entity: sensor.estancia_bambu_printer_print_status
+                progress_entity: sensor.estancia_bambu_printer_print_progress
+                online_entity: binary_sensor.estancia_bambu_printer_online
+        - conditions:
+            - condition: state
+              entity_id: input_select.idotmatrix_active_screen
+              state: "temperature"
+          sequence:
+            - action: idotmatrix.show_temperature
+              data:
+                temperature_entity: sensor.plant_temperature
+                unit: C
+  mode: restart

@@ -1,0 +1,659 @@
+"""Device hub managing BLE connectivity and commands for an iDotMatrix 32x32 panel."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime
+import logging
+from pathlib import Path
+from typing import Any, Awaitable, Callable, TypeVar
+
+from bleak.backends.device import BLEDevice
+from bleak.exc import BleakError
+from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
+from homeassistant.components import bluetooth
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.util import dt as dt_util
+from idotmatrix.client import IDotMatrixClient
+from idotmatrix.connection_manager import ConnectionListener, UploadError
+from idotmatrix.modules.image import ImageMode
+from idotmatrix.modules.text import TextColorMode, TextMode
+from idotmatrix.screensize import ScreenSize
+from idotmatrix.transport import BleakTransport
+from idotmatrix.util.image_utils import ResizeMode
+from PIL import Image
+
+from .const import (
+    DEFAULT_EFFECT_COLORS,
+    DEFAULT_PRINTER_ONLINE_ENTITY,
+    DEFAULT_PRINTER_PROGRESS_ENTITY,
+    DEFAULT_PRINTER_STATUS_ENTITY,
+    DEFAULT_TEMPERATURE_ENTITY,
+    IDLE_DISCONNECT_SECONDS,
+    LIGHT_EFFECT_TO_CLOCK,
+    LIGHT_EFFECT_TO_EFFECT,
+    NAMED_COLORS,
+    TEXT_COLOR_MODES,
+    TEXT_MODES,
+)
+from .renderer import (
+    render_preset_image,
+    render_printer_screen,
+    render_temperature_screen,
+)
+
+_LOGGER = logging.getLogger(__name__)
+_T = TypeVar("_T")
+
+ASSETS_DIR = Path(__file__).parent / "assets"
+
+_RESIZE_MODES: dict[str, ResizeMode] = {
+    "fit": ResizeMode.FIT,
+    "fill": ResizeMode.FILL,
+    "stretch": ResizeMode.STRETCH,
+}
+
+_TEXT_MODE_ENUMS: dict[int, TextMode] = {
+    0: TextMode.REPLACE,
+    1: TextMode.MARQUEE,
+    2: TextMode.REVERSED_MARQUEE,
+    3: TextMode.VERTICAL_RISING_MARQUEE,
+    4: TextMode.VERTICAL_LOWERING_MARQUEE,
+    5: TextMode.BLINKING,
+    6: TextMode.FADING,
+    7: TextMode.TETRIS,
+    8: TextMode.FILLING,
+}
+
+_TEXT_COLOR_ENUMS: dict[int, TextColorMode] = {
+    0: TextColorMode.WHITE,
+    1: TextColorMode.RGB,
+    2: TextColorMode.RAINBOW_1,
+    3: TextColorMode.RAINBOW_2,
+    4: TextColorMode.RAINBOW_3,
+    5: TextColorMode.RAINBOW_4,
+}
+
+
+def parse_color(value: Any, default: tuple[int, int, int] = (0, 255, 200)) -> tuple[int, int, int]:
+    """Parse an RGB list/tuple, hex string, 'R,G,B', or named color into (R, G, B)."""
+    if value is None:
+        return default
+    if isinstance(value, (list, tuple)) and len(value) == 3:
+        return tuple(max(0, min(255, int(c))) for c in value)  # type: ignore[return-value]
+    if isinstance(value, str):
+        s = value.strip().lower()
+        if s in NAMED_COLORS:
+            return NAMED_COLORS[s]
+        if "," in s:
+            parts = [int(p.strip()) for p in s.split(",")]
+            if len(parts) == 3:
+                return tuple(max(0, min(255, p)) for p in parts)  # type: ignore[return-value]
+        hex_str = s.lstrip("#")
+        if hex_str.startswith("0x"):
+            hex_str = hex_str[2:]
+        if len(hex_str) == 6:
+            return (
+                int(hex_str[0:2], 16),
+                int(hex_str[2:4], 16),
+                int(hex_str[4:6], 16),
+            )
+    raise HomeAssistantError(f"Invalid RGB color value: {value!r}")
+
+
+class IDotMatrixHub:
+    """Thread-safe async controller for a single 32x32 iDotMatrix LED matrix."""
+
+    def __init__(self, hass: HomeAssistant, mac_address: str, name: str) -> None:
+        self.hass = hass
+        self.mac = dr.format_mac(mac_address).upper()
+        self.name = name
+
+        self._cmd_lock = asyncio.Lock()
+        self._listeners: list[Callable[[], None]] = []
+        self._idle_handle: asyncio.TimerHandle | None = None
+        self._unsub_bt: CALLBACK_TYPE | None = None
+        self._is_connected = False
+        self._shutting_down = False
+
+        # Tracked entity state
+        self.is_on: bool = True
+        self.brightness_pct: int = 80
+        self.rgb_color: tuple[int, int, int] = (0, 255, 200)
+        self.effect: str | None = None
+        self.flipped: bool = False
+        self.active_mode: str = "idle"
+        self.active_screen: str | None = None
+        self.firmware_version: str | None = None
+        self.last_error: str | None = None
+        self.last_updated: str | None = None
+
+        ble_device = bluetooth.async_ble_device_from_address(hass, self.mac, connectable=True)
+        self._client = IDotMatrixClient(
+            screen_size=ScreenSize.SIZE_32x32,
+            mac_address=None if ble_device is not None else self.mac,
+            ble_device=ble_device,
+            transport_factory=self._create_transport,
+            install_signal_handlers=False,
+        )
+        self._client.add_connection_listener(
+            ConnectionListener(
+                on_connected=self._on_client_connected,
+                on_disconnected=self._on_client_disconnected,
+            )
+        )
+
+    def _create_transport(
+        self,
+        address_or_device: str | BLEDevice,
+        on_disconnected: Callable[[], None],
+    ) -> BleakTransport:
+        return BleakTransport(
+            address_or_device=address_or_device,
+            on_disconnected=on_disconnected,
+            connector=self._async_bleak_connector,
+        )
+
+    async def _async_bleak_connector(
+        self,
+        address_or_device: str | BLEDevice,
+        disconnect_cb: Callable[[Any], None],
+    ) -> BleakClientWithServiceCache:
+        """Connect via Home Assistant's Bluetooth stack & bleak-retry-connector."""
+        ble_dev = bluetooth.async_ble_device_from_address(self.hass, self.mac, connectable=True)
+        if ble_dev is None and isinstance(address_or_device, BLEDevice):
+            ble_dev = address_or_device
+
+        if ble_dev is None:
+            for _ in range(12):
+                await asyncio.sleep(0.5)
+                ble_dev = bluetooth.async_ble_device_from_address(self.hass, self.mac, connectable=True)
+                if ble_dev is not None:
+                    break
+
+        if ble_dev is None:
+            raise BleakError(f"iDotMatrix device {self.mac} is not visible in Home Assistant Bluetooth")
+
+        return await establish_connection(
+            BleakClientWithServiceCache,
+            ble_dev,
+            self.name,
+            disconnected_callback=disconnect_cb,
+            max_attempts=3,
+            ble_device_callback=lambda: bluetooth.async_ble_device_from_address(
+                self.hass, self.mac, connectable=True
+            )
+            or ble_dev,
+        )
+
+    async def _on_client_connected(self) -> None:
+        self._is_connected = True
+
+    async def _on_client_disconnected(self) -> None:
+        self._is_connected = False
+
+    def async_start(self) -> None:
+        """Start passive/active Bluetooth advertisement tracking for fresh BLEDevice updates."""
+        if self._unsub_bt is None:
+            self._unsub_bt = bluetooth.async_register_callback(
+                self.hass,
+                self._async_handle_bt_event,
+                bluetooth.BluetoothCallbackMatcher(address=self.mac, connectable=True),
+                bluetooth.BluetoothScanningMode.ACTIVE,
+            )
+
+    @callback
+    def _async_handle_bt_event(
+        self,
+        service_info: bluetooth.BluetoothServiceInfoBleak,
+        change: bluetooth.BluetoothChange,
+    ) -> None:
+        self._client.set_ble_device(service_info.device)
+
+    @callback
+    def async_add_listener(self, listener: Callable[[], None]) -> CALLBACK_TYPE:
+        self._listeners.append(listener)
+
+        def _remove() -> None:
+            if listener in self._listeners:
+                self._listeners.remove(listener)
+
+        return _remove
+
+    @callback
+    def _notify_listeners(self) -> None:
+        for listener in list(self._listeners):
+            listener()
+
+    def _cancel_idle_timer(self) -> None:
+        if self._idle_handle is not None:
+            self._idle_handle.cancel()
+            self._idle_handle = None
+
+    def _schedule_idle_disconnect(self) -> None:
+        self._cancel_idle_timer()
+        if self._shutting_down:
+            return
+        self._idle_handle = self.hass.loop.call_later(
+            IDLE_DISCONNECT_SECONDS,
+            lambda: self.hass.async_create_task(self._async_idle_disconnect()),
+        )
+
+    async def _async_idle_disconnect(self) -> None:
+        if self._cmd_lock.locked():
+            self._schedule_idle_disconnect()
+            return
+        async with self._cmd_lock:
+            if self._is_connected:
+                try:
+                    await self._client.disconnect()
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.debug("Idle disconnect warning for %s: %s", self.mac, err)
+                finally:
+                    self._is_connected = False
+
+    async def async_shutdown(self) -> None:
+        """Cleanly disconnect and release Bluetooth callbacks."""
+        self._shutting_down = True
+        self._cancel_idle_timer()
+        if self._unsub_bt is not None:
+            self._unsub_bt()
+            self._unsub_bt = None
+        async with self._cmd_lock:
+            if self._is_connected:
+                try:
+                    await self._client.disconnect()
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.debug("Shutdown disconnect warning for %s: %s", self.mac, err)
+                finally:
+                    self._is_connected = False
+
+    def _refresh_ble_device(self) -> None:
+        ble_dev = bluetooth.async_ble_device_from_address(self.hass, self.mac, connectable=True)
+        if ble_dev is not None:
+            self._client.set_ble_device(ble_dev)
+
+    async def _ensure_connected(self) -> None:
+        self._refresh_ble_device()
+        if not self._is_connected:
+            await self._client.connect()
+            self._is_connected = True
+
+    async def _run_command(self, action: Callable[[IDotMatrixClient], Awaitable[_T]]) -> _T:
+        """Serialize BLE operations, reconnect cleanly on stale link, and schedule idle release."""
+        async with self._cmd_lock:
+            self._cancel_idle_timer()
+            last_exc: Exception | None = None
+            for attempt in range(2):
+                try:
+                    await self._ensure_connected()
+                    result = await action(self._client)
+                    self.last_error = None
+                    self.last_updated = dt_util.now().isoformat(timespec="seconds")
+                    self._schedule_idle_disconnect()
+                    self._notify_listeners()
+                    return result
+                except (
+                    BleakError,
+                    TimeoutError,
+                    OSError,
+                    UploadError,
+                    EOFError,
+                    AssertionError,
+                    RuntimeError,
+                ) as err:
+                    last_exc = err
+                    _LOGGER.warning(
+                        "BLE command attempt %d failed for %s: %s",
+                        attempt + 1,
+                        self.mac,
+                        err,
+                    )
+                    self._is_connected = False
+                    try:
+                        await self._client.disconnect()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    if attempt == 0:
+                        await asyncio.sleep(0.5)
+
+            self.last_error = str(last_exc)
+            self._notify_listeners()
+            raise HomeAssistantError(f"iDotMatrix BLE command failed ({self.mac}): {last_exc}") from last_exc
+
+    @staticmethod
+    def _local_naive_now() -> datetime:
+        return dt_util.now().replace(tzinfo=None)
+
+    async def async_sync_info(self) -> dict[str, Any]:
+        """Query firmware info and sync RTC clock."""
+
+        async def _action(client: IDotMatrixClient):
+            return await client.common.get_device_info(self._local_naive_now())
+
+        info = await self._run_command(_action)
+        if info is not None:
+            self.firmware_version = str(info.firmware_version)
+            if info.switch_status in (0, 1):
+                self.is_on = bool(info.switch_status)
+            self._notify_listeners()
+            return {
+                "firmware_version": info.firmware_version,
+                "screen_type": info.screen_type,
+                "password_protected": info.password_protected,
+                "switch_status": info.switch_status,
+            }
+        return {}
+
+    async def async_turn_on(
+        self,
+        brightness_pct: int | None = None,
+        rgb_color: tuple[int, int, int] | None = None,
+        effect: str | None = None,
+    ) -> None:
+        """Turn screen on and optionally apply brightness, color, or effect."""
+        async def _action(client: IDotMatrixClient) -> None:
+            await client.turn_on()
+            self.is_on = True
+            if brightness_pct is not None:
+                pct = max(5, min(100, int(brightness_pct)))
+                await client.set_brightness(pct)
+                self.brightness_pct = pct
+            if effect is not None:
+                await self._apply_light_effect(client, effect, rgb_color or self.rgb_color)
+            elif rgb_color is not None:
+                rgb = parse_color(rgb_color)
+                await client.color.show_color(rgb)
+                self.rgb_color = rgb
+                self.effect = None
+                self.active_mode = "color"
+                self.active_screen = None
+
+        await self._run_command(_action)
+
+    async def _apply_light_effect(
+        self,
+        client: IDotMatrixClient,
+        effect_name: str,
+        rgb: tuple[int, int, int],
+    ) -> None:
+        if effect_name in LIGHT_EFFECT_TO_CLOCK:
+            style = LIGHT_EFFECT_TO_CLOCK[effect_name]
+            await client.common.set_time(self._local_naive_now())
+            await client.clock.show(style=style, show_date=True, hour24=True, color=rgb)
+            self.effect = effect_name
+            self.active_mode = "clock"
+            self.active_screen = "Clock"
+            return
+        if effect_name in LIGHT_EFFECT_TO_EFFECT:
+            style = LIGHT_EFFECT_TO_EFFECT[effect_name]
+            await client.effect.show(style=style, colors=DEFAULT_EFFECT_COLORS)
+            self.effect = effect_name
+            self.active_mode = "effect"
+            self.active_screen = None
+            return
+        raise HomeAssistantError(f"Unknown iDotMatrix light effect: {effect_name}")
+
+    async def async_turn_off(self) -> None:
+        async def _action(client: IDotMatrixClient) -> None:
+            await client.turn_off()
+            self.is_on = False
+
+        await self._run_command(_action)
+
+    async def async_set_brightness(self, brightness_pct: int) -> None:
+        pct = max(5, min(100, int(brightness_pct)))
+
+        async def _action(client: IDotMatrixClient) -> None:
+            await client.set_brightness(pct)
+            self.brightness_pct = pct
+
+        await self._run_command(_action)
+
+    async def async_set_flipped(self, flip: bool) -> None:
+        async def _action(client: IDotMatrixClient) -> None:
+            await client.common.set_screen_flipped(flip)
+            self.flipped = flip
+
+        await self._run_command(_action)
+
+    async def async_toggle_freeze(self) -> None:
+        async def _action(client: IDotMatrixClient) -> None:
+            await client.common.freeze_screen()
+
+        await self._run_command(_action)
+
+    async def async_show_clock(
+        self,
+        style: int = 0,
+        show_date: bool = True,
+        hour24: bool = True,
+        color: Any = (0, 255, 200),
+    ) -> None:
+        rgb = parse_color(color)
+        style_clamped = max(0, min(7, int(style)))
+
+        async def _action(client: IDotMatrixClient) -> None:
+            await client.common.set_time(self._local_naive_now())
+            await client.clock.show(style=style_clamped, show_date=show_date, hour24=hour24, color=rgb)
+            self.is_on = True
+            self.rgb_color = rgb
+            self.active_mode = "clock"
+            self.active_screen = "Clock"
+            self.effect = next(
+                (name for name, idx in LIGHT_EFFECT_TO_CLOCK.items() if idx == style_clamped),
+                None,
+            )
+
+        await self._run_command(_action)
+
+    async def async_show_effect(self, style: int = 0, colors: list[Any] | None = None) -> None:
+        style_clamped = max(0, min(6, int(style)))
+        palette = [parse_color(c) for c in colors] if colors else list(DEFAULT_EFFECT_COLORS)
+        if not (2 <= len(palette) <= 7):
+            raise HomeAssistantError("Effect palette must contain between 2 and 7 colors")
+
+        async def _action(client: IDotMatrixClient) -> None:
+            await client.effect.show(style=style_clamped, colors=palette)
+            self.is_on = True
+            self.active_mode = "effect"
+            self.active_screen = None
+            self.effect = next(
+                (name for name, idx in LIGHT_EFFECT_TO_EFFECT.items() if idx == style_clamped),
+                None,
+            )
+
+        await self._run_command(_action)
+
+    async def async_show_text(
+        self,
+        message: str,
+        color: Any = (0, 255, 200),
+        bg_color: Any = None,
+        speed: int = 80,
+        mode: str = "marquee",
+        rainbow: str | int = "rgb",
+        font_size: int = 16,
+    ) -> None:
+        rgb = parse_color(color)
+        bg_rgb = parse_color(bg_color) if bg_color is not None else None
+        mode_idx = TEXT_MODES.get(mode.strip().lower(), 1)
+        if isinstance(rainbow, int) and not isinstance(rainbow, bool):
+            color_mode_idx = 1 if rainbow == 0 else min(5, max(0, rainbow + 1))
+        else:
+            color_mode_idx = TEXT_COLOR_MODES.get(str(rainbow).strip().lower(), 1)
+
+        text_mode = _TEXT_MODE_ENUMS.get(mode_idx, TextMode.MARQUEE)
+        text_color_mode = _TEXT_COLOR_ENUMS.get(color_mode_idx, TextColorMode.RGB)
+        spd = max(5, min(100, int(speed)))
+
+        async def _action(client: IDotMatrixClient) -> None:
+            await client.text.show_text(
+                text=message,
+                font_size=int(font_size),
+                text_mode=text_mode,
+                speed=spd,
+                text_color_mode=text_color_mode,
+                text_color=rgb,
+                text_bg_color=bg_rgb,
+            )
+            self.is_on = True
+            self.rgb_color = rgb
+            self.effect = None
+            self.active_mode = "text"
+            self.active_screen = None
+
+        await self._run_command(_action)
+
+    async def async_show_pil_image(
+        self,
+        img: Image.Image,
+        mode_label: str = "image",
+        screen_label: str | None = None,
+    ) -> None:
+        rgb_img = img.convert("RGB")
+        if rgb_img.size != (32, 32):
+            rgb_img = rgb_img.resize((32, 32), Image.Resampling.NEAREST)
+        get_pixels = getattr(rgb_img, "get_flattened_data", rgb_img.getdata)
+        pixels = list(get_pixels())
+
+        async def _action(client: IDotMatrixClient) -> None:
+            await client.image.show_image_pixeldata(pixels, png=True)
+            self.is_on = True
+            self.effect = None
+            self.active_mode = mode_label
+            if screen_label is not None:
+                self.active_screen = screen_label
+
+        await self._run_command(_action)
+
+    async def async_show_image(
+        self,
+        file_path: str | None = None,
+        preset: str | None = None,
+        resize_mode: str = "fit",
+        diy: bool = False,
+    ) -> None:
+        if file_path:
+            path = Path(file_path)
+            if not path.is_file():
+                raise HomeAssistantError(f"Image file not found: {file_path}")
+            rmode = _RESIZE_MODES.get(resize_mode.lower(), ResizeMode.FIT)
+
+            async def _action(client: IDotMatrixClient) -> None:
+                if diy:
+                    await client.image.set_mode(ImageMode.EnableDIY)
+                    await client.image.upload_image_file(path, resize_mode=rmode, palletize=False)
+                else:
+                    await client.image.show_image_file(path, resize_mode=rmode, png=True)
+                self.is_on = True
+                self.effect = None
+                self.active_mode = "image"
+                self.active_screen = None
+
+            await self._run_command(_action)
+            return
+
+        chosen_preset = (preset or "ha").strip().lower()
+        img = render_preset_image(chosen_preset)
+        screen_label = "Home Assistant" if chosen_preset == "ha" else None
+        await self.async_show_pil_image(img, mode_label=f"preset_{chosen_preset}", screen_label=screen_label)
+
+    async def async_show_gif(
+        self,
+        file_path: str | None = None,
+        preset: str | None = None,
+        resize_mode: str = "fit",
+    ) -> None:
+        if file_path:
+            path = Path(file_path)
+        else:
+            name = (preset or "plasma").strip().lower()
+            path = ASSETS_DIR / f"test_{name}_32x32.gif"
+        if not path.is_file():
+            raise HomeAssistantError(f"GIF file not found: {path}")
+        rmode = _RESIZE_MODES.get(resize_mode.lower(), ResizeMode.FIT)
+
+        async def _action(client: IDotMatrixClient) -> None:
+            await client.gif.upload_gif_file(path, resize_mode=rmode)
+            self.is_on = True
+            self.effect = None
+            self.active_mode = "gif"
+            self.active_screen = None
+
+        await self._run_command(_action)
+
+    async def async_set_pixel(self, x: int, y: int, color: Any) -> None:
+        px = max(0, min(31, int(x)))
+        py = max(0, min(31, int(y)))
+        rgb = parse_color(color)
+
+        async def _action(client: IDotMatrixClient) -> None:
+            await client.graffiti.set_pixel(rgb, (px, py))
+            self.is_on = True
+            self.active_mode = "graffiti"
+            self.active_screen = None
+
+        await self._run_command(_action)
+
+    async def async_show_printer_status(
+        self,
+        status_entity: str = DEFAULT_PRINTER_STATUS_ENTITY,
+        progress_entity: str = DEFAULT_PRINTER_PROGRESS_ENTITY,
+        online_entity: str = DEFAULT_PRINTER_ONLINE_ENTITY,
+        status_override: str | None = None,
+        progress_override: float | int | None = None,
+    ) -> None:
+        """Render and upload the Bambu Lab 3D printer status & progress screen."""
+        if status_override is not None:
+            status_val = status_override
+            online_val = status_override.strip().lower() != "offline"
+        else:
+            st = self.hass.states.get(status_entity)
+            status_val = st.state if st is not None else "unknown"
+            on_st = self.hass.states.get(online_entity)
+            online_val = True if on_st is None else (on_st.state == "on")
+
+        if progress_override is not None:
+            progress_val: Any = progress_override
+        else:
+            prog_st = self.hass.states.get(progress_entity)
+            progress_val = prog_st.state if prog_st is not None else 0
+
+        img = render_printer_screen(status=status_val, progress=progress_val, online=online_val)
+        await self.async_show_pil_image(img, mode_label="printer_status", screen_label="Printer Status")
+
+    async def async_show_temperature(
+        self,
+        temperature_entity: str = DEFAULT_TEMPERATURE_ENTITY,
+        unit: str = "C",
+        temperature_override: float | str | None = None,
+    ) -> None:
+        """Render and upload the room temperature screen with thermometer icon."""
+        if temperature_override is not None:
+            temp_val: Any = temperature_override
+        else:
+            st = self.hass.states.get(temperature_entity)
+            temp_val = st.state if st is not None else None
+            if st is not None and unit == "C":
+                uom = str(st.attributes.get("unit_of_measurement", "")).upper()
+                if "F" in uom:
+                    unit = "F"
+
+        img = render_temperature_screen(temperature=temp_val, unit=unit)
+        await self.async_show_pil_image(img, mode_label="room_temperature", screen_label="Room Temperature")
+
+    async def async_select_screen(self, option: str) -> None:
+        """Switch the matrix to one of the predefined dashboard screens."""
+        if option == "Printer Status":
+            await self.async_show_printer_status()
+        elif option == "Room Temperature":
+            await self.async_show_temperature()
+        elif option == "Clock":
+            await self.async_show_clock()
+        elif option == "Home Assistant":
+            await self.async_show_image(preset="ha")
+        else:
+            raise HomeAssistantError(f"Unsupported screen option: {option}")

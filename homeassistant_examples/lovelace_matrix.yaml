@@ -1,0 +1,47 @@
+title: LED Matrix
+views:
+  - title: 32x32 Matrix
+    icon: mdi:grid
+    path: matrix
+    cards:
+      - type: light
+        entity: light.idotmatrix_32x32
+        name: iDotMatrix 32x32
+
+      - type: entities
+        title: 5-Minute Dashboard Rotation
+        state_color: true
+        entities:
+          - entity: input_select.idotmatrix_active_screen
+            name: Rotating Screen
+          - entity: automation.idotmatrix_advance_screen_every_5_minutes
+            name: 5-Min Rotation Timer
+          - entity: automation.idotmatrix_render_active_screen
+            name: Screen Renderer Automation
+          - entity: select.idotmatrix_32x32_screen
+            name: Quick Screen Override
+          - entity: sensor.idotmatrix_32x32_mode
+            name: Current Matrix Mode
+
+      - type: entities
+        title: Display Controls
+        entities:
+          - entity: switch.idotmatrix_32x32_flip_180
+            name: Flip 180°
+          - entity: button.idotmatrix_32x32_sync_time
+            name: Sync RTC & Device Info
+          - entity: button.idotmatrix_32x32_freeze_toggle
+            name: Freeze / Pause
+
+      - type: entities
+        title: Live Dashboard Sources
+        state_color: true
+        entities:
+          - entity: sensor.estancia_bambu_printer_print_status
+            name: Bambu Printer Status
+          - entity: sensor.estancia_bambu_printer_print_progress
+            name: Print Progress
+          - entity: binary_sensor.estancia_bambu_printer_online
+            name: Printer Online
+          - entity: sensor.plant_temperature
+            name: Room Temperature (DHT22)

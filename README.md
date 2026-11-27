@@ -131,6 +131,50 @@ uv run python poc_matrix.py interactive
 
 ---
 
-## 5. Phase 2 Notes (Orange Pi 4 Pro + Home Assistant)
+## 5. Phase 2: Orange Pi 4 Pro & Home Assistant Integration (Implemented)
 
-See [`agent-handover.md`](./agent-handover.md) for the complete architecture, environment checks, and step-by-step instructions to wire this matrix into Home Assistant on the Orange Pi 4 Pro.
+This repository now includes a native Home Assistant custom integration at [`custom_components/idotmatrix`](./custom_components/idotmatrix) designed around `idotmatrix-api-client==1.1.0`, Home Assistant's `bluetooth` (`habluetooth` + `bleak-retry-connector`), and a pure-Pillow 32x32 pixel-art renderer.
+
+### Host Prerequisites (Orange Pi 4 Pro / Linux BlueZ)
+
+Ensure the host BlueZ daemon is enabled and `hci0` is up before Home Assistant starts (HA mounts `/run/dbus:/run/dbus:ro`):
+
+```bash
+sudo systemctl enable --now bluetooth
+hciconfig hci0
+```
+
+### Installation & Deployment into Home Assistant
+
+Because the Home Assistant Docker container only mounts `/config`, deploy by copying (not symlinking) the component:
+
+```bash
+./scripts/deploy_ha.sh
+```
+
+Store your panel's BLE MAC address in Home Assistant's `secrets.yaml` (never in git), add the YAML import block or use the Home Assistant UI Bluetooth auto-discovery flow, and copy the example dashboard/automations from [`homeassistant_examples/`](./homeassistant_examples):
+
+* [`homeassistant_examples/configuration.yaml.snippet`](./homeassistant_examples/configuration.yaml.snippet) — `idotmatrix:` config entry import + `input_select.idotmatrix_active_screen`
+* [`homeassistant_examples/automations.yaml`](./homeassistant_examples/automations.yaml) — 5-minute rotating 2-screen dashboard (`printer` ↔ `temperature`, with live updates)
+* [`homeassistant_examples/lovelace_matrix.yaml`](./homeassistant_examples/lovelace_matrix.yaml) — Lovelace dashboard view
+
+### Exposed Entities & Services
+
+* **Entities:**
+  * `light.idotmatrix_32x32` — Power ON/OFF, brightness (5–100%), solid RGB color, and built-in clock/effect presets
+  * `select.idotmatrix_32x32_screen` — Quick switch (`Printer Status`, `Room Temperature`, `Clock`, `Home Assistant`)
+  * `switch.idotmatrix_32x32_flip_180` — Rotate screen 180°
+  * `button.idotmatrix_32x32_sync_time` & `button.idotmatrix_32x32_freeze_toggle` — Sync RTC/firmware info & freeze/pause
+  * `sensor.idotmatrix_32x32_mode` — Current display mode, active screen, firmware version, and diagnostics
+* **Services (`idotmatrix.*`):**
+  * `idotmatrix.show_printer_status` — Renders a 32x32 Bambu Lab printer status & completion percentage bar (`running`, `pause`, `prepare`, `finish`, `idle`, `failed`, `offline`)
+  * `idotmatrix.show_temperature` — Renders a 32x32 color-coded thermometer icon, temperature readout, and thermal scale bar (e.g., from MQTT `sensor.plant_temperature`)
+  * `idotmatrix.show_text`, `idotmatrix.show_image`, `idotmatrix.show_gif`, `idotmatrix.show_clock`, `idotmatrix.show_effect`, `idotmatrix.set_pixel`
+
+### Running Unit Tests
+
+```bash
+uv run python -m unittest discover -s tests -v
+```
+
+See [`agent-handover.md`](./agent-handover.md) for full Phase 1 protocol notes and Phase 2 deployment/architecture details.

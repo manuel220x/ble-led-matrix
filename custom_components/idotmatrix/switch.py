@@ -1,0 +1,61 @@
+"""Switch platform for iDotMatrix screen orientation."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.components.switch import SwitchEntity
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+
+from .const import DOMAIN
+from .hub import IDotMatrixHub
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Set up iDotMatrix switch entity."""
+    hub: IDotMatrixHub = entry.runtime_data
+    async_add_entities([IDotMatrixFlipSwitch(hub)])
+
+
+class IDotMatrixFlipSwitch(SwitchEntity):
+    """Switch to rotate the 32x32 LED matrix display 180 degrees."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Flip 180"
+    _attr_icon = "mdi:rotate-180"
+
+    def __init__(self, hub: IDotMatrixHub) -> None:
+        self._hub = hub
+        self._attr_unique_id = f"{hub.mac}_flip_180"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, hub.mac)},
+            connections={(dr.CONNECTION_BLUETOOTH, hub.mac)},
+            name=hub.name,
+            manufacturer="iDotMatrix (JieLi TR2306H101-7)",
+            model="32x32 RGB LED Matrix",
+        )
+
+    @property
+    def is_on(self) -> bool:
+        return self._hub.flipped
+
+    async def async_added_to_hass(self) -> None:
+        self.async_on_remove(self._hub.async_add_listener(self._handle_update))
+
+    @callback
+    def _handle_update(self) -> None:
+        self.async_write_ha_state()
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self._hub.async_set_flipped(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self._hub.async_set_flipped(False)

@@ -1,0 +1,17 @@
+{
+  "domain": "idotmatrix",
+  "name": "iDotMatrix 32x32 LED Matrix",
+  "bluetooth": [
+    {
+      "local_name": "IDM-*",
+      "connectable": true
+    }
+  ],
+  "codeowners": ["@manuel220x"],
+  "config_flow": true,
+  "dependencies": ["bluetooth_adapters"],
+  "documentation": "https://github.com/manuel220x/ble-led-matrix",
+  "iot_class": "local_push",
+  "requirements": ["idotmatrix-api-client==1.1.0"],
+  "version": "1.0.0"
+}

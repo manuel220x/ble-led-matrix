@@ -146,3 +146,17 @@ await client.clock.show(style=0, show_date=True, hour24=True, color=(255, 255, 2
 
 await client.disconnect()
 ```
+
+---
+
+## 6. Phase 2 Implementation Summary (Orange Pi 4 Pro + Home Assistant)
+
+* **Architecture Selected:** **Option A — Native Home Assistant Custom Component** (`custom_components/idotmatrix/`), wrapped around `IDotMatrixClient` + `BleakTransport` + `bleak_retry_connector.establish_connection` using Home Assistant's `habluetooth` stack.
+* **Host Fix Applied on Orange Pi 4 Pro:** Enabled `bluetooth.service` (`sudo systemctl enable --now bluetooth`) so `hci0` (`aic8800` UART via `hciattach_opi`) stays `UP RUNNING` and `/run/dbus` exposes `org.bluez` to the Home Assistant Docker container (`ghcr.io/home-assistant/home-assistant:stable`).
+* **Docker Bind-Mount Deployment:** [`scripts/deploy_ha.sh`](./scripts/deploy_ha.sh) syncs `custom_components/idotmatrix/` into `/home/manuel220/homeassistant/config/custom_components/idotmatrix/` (owned by `root:root`; symlinks must not be used across the Docker bind mount).
+* **Dashboard Renderer & 5-Minute Rotation Automation:**
+  * [`custom_components/idotmatrix/renderer.py`](./custom_components/idotmatrix/renderer.py) generates 32x32 pixel-art PNG frames in memory via Pillow for:
+    1. **Bambu Lab Printer Status** (`sensor.estancia_bambu_printer_print_status`, `sensor.estancia_bambu_printer_print_progress`, `binary_sensor.estancia_bambu_printer_online`)
+    2. **Room Temperature** (`sensor.plant_temperature` from DHT22 via MQTT)
+  * `input_select.idotmatrix_active_screen` + two automations in `automations.yaml` rotate screens every 5 minutes (`time_pattern: minutes: "/5"`) and live-refresh when the currently visible sensor updates.
+  * Idle BLE auto-disconnect (`45s`) releases `hci0` between updates and reconnects cleanly via `habluetooth` on the next command.

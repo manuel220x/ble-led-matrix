@@ -1,0 +1,12 @@
+# Add to Home Assistant configuration.yaml (store your MAC in secrets.yaml, never in git)
+idotmatrix:
+  mac_address: !secret idotmatrix_mac
+  name: "iDotMatrix 32x32"
+
+input_select:
+  idotmatrix_active_screen:
+    name: "Matrix Active Screen"
+    options:
+      - printer
+      - temperature
+    icon: mdi:led-strip-variant

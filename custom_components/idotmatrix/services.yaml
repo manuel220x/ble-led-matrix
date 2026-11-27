@@ -1,0 +1,300 @@
+show_text:
+  name: Show Text
+  description: Display scrolling or animated text on the 32x32 LED matrix.
+  fields:
+    entity_id:
+      name: Matrix Entity
+      description: Optional target entity ID (defaults to the first configured iDotMatrix panel).
+      selector:
+        entity:
+          integration: idotmatrix
+    message:
+      name: Message
+      description: Text string to display.
+      required: true
+      example: "PRINTING 68%"
+      selector:
+        text:
+    color:
+      name: Text Color
+      description: RGB color list [R, G, B], hex #RRGGBB, or named color.
+      default: [0, 255, 200]
+      selector:
+        color_rgb:
+    bg_color:
+      name: Background Color
+      description: Optional background RGB color (omit for black/off).
+      selector:
+        color_rgb:
+    speed:
+      name: Speed
+      description: Animation speed (5 to 100).
+      default: 80
+      selector:
+        number:
+          min: 5
+          max: 100
+          mode: slider
+    mode:
+      name: Animation Mode
+      default: marquee
+      selector:
+        select:
+          options:
+            - replace
+            - marquee
+            - reverse
+            - up
+            - down
+            - blink
+            - fade
+            - tetris
+            - fill
+    rainbow:
+      name: Color Mode
+      default: "rgb"
+      selector:
+        select:
+          options:
+            - rgb
+            - white
+            - rainbow_1
+            - rainbow_2
+            - rainbow_3
+            - rainbow_4
+    font_size:
+      name: Font Size
+      default: 16
+      selector:
+        number:
+          min: 8
+          max: 32
+          mode: box
+
+show_image:
+  name: Show Image
+  description: Display a 32x32 image file or built-in preset (ha, heart, testcard).
+  fields:
+    entity_id:
+      name: Matrix Entity
+      selector:
+        entity:
+          integration: idotmatrix
+    preset:
+      name: Built-in Preset
+      description: Built-in pattern when file_path is not provided.
+      default: ha
+      selector:
+        select:
+          options:
+            - ha
+            - heart
+            - testcard
+    file_path:
+      name: File Path
+      description: Path to an image file accessible inside the Home Assistant container (e.g. /config/www/...).
+      selector:
+        text:
+    resize_mode:
+      name: Resize Mode
+      default: fit
+      selector:
+        select:
+          options:
+            - fit
+            - fill
+            - stretch
+    diy:
+      name: Use DIY Raw RGB Mode
+      default: false
+      selector:
+        boolean:
+
+show_gif:
+  name: Show Animated GIF
+  description: Upload and display a 32x32 animated GIF (or built-in plasma preset).
+  fields:
+    entity_id:
+      name: Matrix Entity
+      selector:
+        entity:
+          integration: idotmatrix
+    preset:
+      name: Built-in Preset
+      default: plasma
+      selector:
+        select:
+          options:
+            - plasma
+    file_path:
+      name: File Path
+      description: Path to a GIF file accessible inside Home Assistant.
+      selector:
+        text:
+    resize_mode:
+      name: Resize Mode
+      default: fit
+      selector:
+        select:
+          options:
+            - fit
+            - fill
+            - stretch
+
+show_clock:
+  name: Show Built-in Clock
+  description: Sync RTC and switch the matrix to its built-in clock mode.
+  fields:
+    entity_id:
+      name: Matrix Entity
+      selector:
+        entity:
+          integration: idotmatrix
+    style:
+      name: Clock Style (0-7)
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 7
+          mode: box
+    color:
+      name: Color
+      default: [0, 255, 200]
+      selector:
+        color_rgb:
+    show_date:
+      name: Show Date
+      default: true
+      selector:
+        boolean:
+    hour24:
+      name: 24-Hour Format
+      default: true
+      selector:
+        boolean:
+
+show_effect:
+  name: Show Built-in Effect
+  description: Switch the matrix to a built-in animated effect (2 to 7 colors).
+  fields:
+    entity_id:
+      name: Matrix Entity
+      selector:
+        entity:
+          integration: idotmatrix
+    style:
+      name: Effect Style (0-6)
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 6
+          mode: box
+    colors:
+      name: Palette Colors
+      description: List of 2 to 7 colors (RGB lists or #RRGGBB).
+      example:
+        - [255, 0, 0]
+        - [0, 255, 128]
+        - [0, 128, 255]
+      selector:
+        object:
+
+set_pixel:
+  name: Set Pixel
+  description: Draw a single pixel at (x, y) in Graffiti mode.
+  fields:
+    entity_id:
+      name: Matrix Entity
+      selector:
+        entity:
+          integration: idotmatrix
+    x:
+      name: X Coordinate (0-31)
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 31
+    y:
+      name: Y Coordinate (0-31)
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 31
+    color:
+      name: Pixel Color
+      default: [255, 255, 0]
+      selector:
+        color_rgb:
+
+show_printer_status:
+  name: Show 3D Printer Status Screen
+  description: Render and display the 32x32 Bambu Lab printer status & progress dashboard screen.
+  fields:
+    entity_id:
+      name: Matrix Entity
+      selector:
+        entity:
+          integration: idotmatrix
+    status_entity:
+      name: Printer Status Entity
+      default: sensor.estancia_bambu_printer_print_status
+      selector:
+        entity:
+          domain: sensor
+    progress_entity:
+      name: Printer Progress Entity
+      default: sensor.estancia_bambu_printer_print_progress
+      selector:
+        entity:
+          domain: sensor
+    online_entity:
+      name: Printer Online Entity
+      default: binary_sensor.estancia_bambu_printer_online
+      selector:
+        entity:
+          domain: binary_sensor
+    status_override:
+      name: Status Override (for testing)
+      selector:
+        text:
+    progress_override:
+      name: Progress Override (for testing)
+      selector:
+        number:
+          min: 0
+          max: 100
+
+show_temperature:
+  name: Show Room Temperature Screen
+  description: Render and display the 32x32 room temperature dashboard screen with thermometer icon.
+  fields:
+    entity_id:
+      name: Matrix Entity
+      selector:
+        entity:
+          integration: idotmatrix
+    temperature_entity:
+      name: Temperature Sensor Entity
+      default: sensor.plant_temperature
+      selector:
+        entity:
+          domain: sensor
+    unit:
+      name: Temperature Unit
+      default: C
+      selector:
+        select:
+          options:
+            - C
+            - F
+    temperature_override:
+      name: Temperature Override (for testing)
+      selector:
+        number:
+          min: -40
+          max: 150
+          step: 0.1
