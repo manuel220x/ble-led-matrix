@@ -168,7 +168,7 @@ Store your panel's BLE MAC address in Home Assistant's `secrets.yaml` (never in 
   * `sensor.idotmatrix_32x32_mode` — Current display mode, active screen, firmware version, and diagnostics
 * **Services (`idotmatrix.*`):**
   * `idotmatrix.show_printer_status` — Renders a 32x32 Bambu Lab printer status & completion percentage bar (`running`, `pause`, `prepare`, `finish`, `idle`, `failed`, `offline`)
-  * `idotmatrix.show_temperature` — Renders a 32x32 color-coded thermometer icon, temperature readout, and thermal scale bar (e.g., from MQTT `sensor.plant_temperature`)
+  * `idotmatrix.show_temperature` — Renders a 32x32 dual indoor (`sensor.plant_temperature`) and outdoor (`weather.home` temperature + weather icon) screen (or indoor-only thermometer view when `outdoor_entity` is empty)
   * `idotmatrix.show_text`, `idotmatrix.show_image`, `idotmatrix.show_gif`, `idotmatrix.show_clock`, `idotmatrix.show_effect`, `idotmatrix.set_pixel`
 
 ### Running Unit Tests

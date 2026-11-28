@@ -27,6 +27,7 @@ from PIL import Image
 
 from .const import (
     DEFAULT_EFFECT_COLORS,
+    DEFAULT_OUTDOOR_WEATHER_ENTITY,
     DEFAULT_PRINTER_ONLINE_ENTITY,
     DEFAULT_PRINTER_PROGRESS_ENTITY,
     DEFAULT_PRINTER_STATUS_ENTITY,
@@ -628,10 +629,13 @@ class IDotMatrixHub:
     async def async_show_temperature(
         self,
         temperature_entity: str = DEFAULT_TEMPERATURE_ENTITY,
+        outdoor_entity: str | None = DEFAULT_OUTDOOR_WEATHER_ENTITY,
         unit: str = "C",
         temperature_override: float | str | None = None,
+        outdoor_temperature_override: float | str | None = None,
+        outdoor_condition_override: str | None = None,
     ) -> None:
-        """Render and upload the room temperature screen with thermometer icon."""
+        """Render and upload the indoor + outdoor temperature dashboard screen."""
         if temperature_override is not None:
             temp_val: Any = temperature_override
         else:
@@ -642,7 +646,31 @@ class IDotMatrixHub:
                 if "F" in uom:
                     unit = "F"
 
-        img = render_temperature_screen(temperature=temp_val, unit=unit)
+        outdoor_val: Any = None
+        outdoor_cond: str | None = outdoor_condition_override
+        show_outdoor = False
+
+        if outdoor_temperature_override is not None:
+            outdoor_val = outdoor_temperature_override
+            show_outdoor = True
+        elif outdoor_entity:
+            show_outdoor = True
+            out_st = self.hass.states.get(outdoor_entity)
+            if out_st is not None:
+                if outdoor_entity.startswith("weather.") or "temperature" in out_st.attributes:
+                    outdoor_val = out_st.attributes.get("temperature")
+                    if outdoor_cond is None:
+                        outdoor_cond = out_st.state
+                else:
+                    outdoor_val = out_st.state
+
+        img = render_temperature_screen(
+            temperature=temp_val,
+            unit=unit,
+            outdoor_temperature=outdoor_val,
+            outdoor_condition=outdoor_cond,
+            show_outdoor=show_outdoor,
+        )
         await self.async_show_pil_image(img, mode_label="room_temperature", screen_label="Room Temperature")
 
     async def async_select_screen(self, option: str) -> None:

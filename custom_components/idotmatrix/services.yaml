@@ -269,8 +269,8 @@ show_printer_status:
           max: 100
 
 show_temperature:
-  name: Show Room Temperature Screen
-  description: Render and display the 32x32 room temperature dashboard screen with thermometer icon.
+  name: Show Room & Outdoor Temperature Screen
+  description: Render and display indoor room temperature alongside outdoor weather temperature on the 32x32 matrix.
   fields:
     entity_id:
       name: Matrix Entity
@@ -278,11 +278,20 @@ show_temperature:
         entity:
           integration: idotmatrix
     temperature_entity:
-      name: Temperature Sensor Entity
+      name: Indoor Temperature Sensor Entity
       default: sensor.plant_temperature
       selector:
         entity:
           domain: sensor
+    outdoor_entity:
+      name: Outdoor Weather / Temperature Entity
+      description: Weather or temperature sensor entity (e.g., weather.home). Leave empty for indoor-only view.
+      default: weather.home
+      selector:
+        entity:
+          domain:
+            - weather
+            - sensor
     unit:
       name: Temperature Unit
       default: C
@@ -292,9 +301,30 @@ show_temperature:
             - C
             - F
     temperature_override:
-      name: Temperature Override (for testing)
+      name: Indoor Temperature Override (for testing)
       selector:
         number:
           min: -40
           max: 150
           step: 0.1
+    outdoor_temperature_override:
+      name: Outdoor Temperature Override (for testing)
+      selector:
+        number:
+          min: -40
+          max: 150
+          step: 0.1
+    outdoor_condition_override:
+      name: Outdoor Weather Condition Override (for testing)
+      selector:
+        select:
+          options:
+            - sunny
+            - clear-night
+            - partlycloudy
+            - cloudy
+            - rainy
+            - pouring
+            - lightning-rainy
+            - snowy
+            - fog

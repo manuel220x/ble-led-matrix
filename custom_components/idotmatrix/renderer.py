@@ -270,6 +270,19 @@ def _temp_palette(temp_c: float) -> tuple[RGB, RGB]:
     return (255, 82, 82), (213, 0, 0)
 
 
+def _parse_temperature(value: object) -> float | None:
+    """Parse a numeric temperature or return None for unknown/unavailable states."""
+    try:
+        if value is None or str(value).strip().lower() in ("unknown", "unavailable", "none", ""):
+            return None
+        parsed = float(value)  # type: ignore[arg-type]
+        if math.isnan(parsed) or math.isinf(parsed):
+            return None
+        return parsed
+    except (TypeError, ValueError):
+        return None
+
+
 def _format_temp_label(val: float, unit: str) -> str:
     u = unit.strip().lstrip("°").upper() or "C"
     candidates = [f"{val:.1f}°{u}", f"{val:.1f}°", f"{round(val)}°{u}"]
@@ -282,23 +295,200 @@ def _format_temp_label(val: float, unit: str) -> str:
     return f"{round(val)}°"
 
 
+def _format_compact_temp_label(val: float | None, max_width: int = 22) -> tuple[str, int]:
+    """Format compact temperature text ('17.5°') and spacing to fit within max_width."""
+    if val is None:
+        return "--°", 1
+    for label in (f"{val:.1f}°", f"{round(val)}°"):
+        for spacing in (1, 0):
+            if measure_pixel_text(label, spacing=spacing) <= max_width:
+                return label, spacing
+    return f"{round(val)}°", 0
+
+
+def _draw_weather_icon(img: Image.Image, x0: int, y0: int, condition: str | None) -> None:
+    """Draw an 8x8 pixel-art weather condition icon."""
+    cond = (condition or "partlycloudy").strip().lower()
+    palette: dict[str, RGB] = {
+        "Y": (255, 213, 79),
+        "M": (255, 241, 150),
+        "S": (225, 245, 254),
+        "C": (205, 222, 238),
+        "F": (150, 170, 190),
+        "R": (41, 182, 246),
+        "L": (255, 235, 59),
+    }
+
+    if cond == "sunny":
+        rows = [
+            "...YY...",
+            ".Y.YY.Y.",
+            "..YYYY..",
+            "YYYYYYYY",
+            "YYYYYYYY",
+            "..YYYY..",
+            ".Y.YY.Y.",
+            "...YY...",
+        ]
+    elif cond == "clear-night":
+        rows = [
+            "..MMM...",
+            ".MMMM.S.",
+            "MMMM....",
+            "MMM.....",
+            "MMM....S",
+            "MMMM....",
+            ".MMMM...",
+            "..MMM...",
+        ]
+    elif cond in ("rainy", "pouring", "hail"):
+        rows = [
+            "..CCC...",
+            ".CCCCC..",
+            "CCCCCCCC",
+            "CCCCCCCC",
+            ".CCCCCC.",
+            ".R..R.R.",
+            "R..R.R..",
+            "........",
+        ]
+    elif cond in ("lightning", "lightning-rainy"):
+        rows = [
+            "..CCC...",
+            ".CCCCC..",
+            "CCCCCCCC",
+            "CCCCCCCC",
+            ".CCCCCC.",
+            "..LL.R..",
+            ".LL...R.",
+            "..L.....",
+        ]
+    elif cond in ("snowy", "snowy-rainy"):
+        rows = [
+            "..CCC...",
+            ".CCCCC..",
+            "CCCCCCCC",
+            "CCCCCCCC",
+            ".CCCCCC.",
+            ".S..S.S.",
+            "S..S..S.",
+            "........",
+        ]
+    elif cond in ("cloudy", "windy", "windy-variant"):
+        rows = [
+            "........",
+            "..CCC...",
+            ".CCCCC..",
+            "CCCCCCC.",
+            "CCCCCCCC",
+            "CCCCCCCC",
+            ".CCCCCC.",
+            "........",
+        ]
+    elif cond == "fog":
+        rows = [
+            "........",
+            "..CCC...",
+            ".CCCCC..",
+            "CCCCCCCC",
+            ".CCCCCC.",
+            "FFFFFFFF",
+            ".FFFFFF.",
+            "FFFFFFFF",
+        ]
+    else:
+        # partlycloudy / default
+        rows = [
+            ".YY.....",
+            "YYYY....",
+            "YYCCCC..",
+            ".CCCCCC.",
+            "CCCCCCCC",
+            "CCCCCCCC",
+            ".CCCCCC.",
+            "........",
+        ]
+
+    _draw_sprite(img, x0, y0, rows, palette)
+
+
+def _render_dual_temperature_screen(
+    indoor_val: float | None,
+    outdoor_val: float | None,
+    unit: str,
+    outdoor_condition: str | None,
+) -> Image.Image:
+    """Render indoor (top) and outdoor (bottom) temperatures on a 32x32 canvas."""
+    img = Image.new("RGB", (32, 32), (0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    u = unit.strip().lstrip("°").upper() or "C"
+
+    def _color_for(val: float | None) -> RGB:
+        if val is None:
+            return (120, 130, 142)
+        temp_c = (val - 32.0) * 5.0 / 9.0 if u == "F" else val
+        return _temp_palette(temp_c)[0]
+
+    indoor_color = _color_for(indoor_val)
+    outdoor_color = _color_for(outdoor_val)
+
+    # Top row: 7x8 pixel house icon (x=1..7, y=3..10) + indoor temp (right-aligned)
+    _draw_sprite(
+        img,
+        1,
+        3,
+        [
+            "...R...",
+            "..RRR..",
+            ".RRRRR.",
+            "RRRRRRR",
+            ".WWWWW.",
+            ".WW.WW.",
+            ".WW.WW.",
+            ".WWDWW.",
+        ],
+        {
+            "R": indoor_color,
+            "W": (210, 222, 234),
+            "D": (255, 193, 7),
+        },
+    )
+    in_label, in_spacing = _format_compact_temp_label(indoor_val, max_width=22)
+    in_width = measure_pixel_text(in_label, spacing=in_spacing)
+    draw_pixel_text(img, max(9, 31 - in_width), 4, in_label, indoor_color, spacing=in_spacing)
+
+    # Subtle center horizontal divider
+    draw.line([(2, 15), (29, 15)], fill=(34, 42, 54))
+
+    # Bottom row: 8x8 weather condition icon (x=1..8, y=20..27) + outdoor temp
+    _draw_weather_icon(img, 1, 20, outdoor_condition)
+    out_label, out_spacing = _format_compact_temp_label(outdoor_val, max_width=22)
+    out_width = measure_pixel_text(out_label, spacing=out_spacing)
+    draw_pixel_text(img, max(9, 31 - out_width), 21, out_label, outdoor_color, spacing=out_spacing)
+
+    return img
+
+
 def render_temperature_screen(
     temperature: float | int | str | None,
     unit: str = "C",
+    outdoor_temperature: float | int | str | None = None,
+    outdoor_condition: str | None = None,
+    show_outdoor: bool = False,
 ) -> Image.Image:
-    """Render a 32x32 room temperature dashboard image with thermometer icon & gauge."""
-    img = Image.new("RGB", (32, 32), (0, 0, 0))
+    """Render a 32x32 indoor temperature screen, optionally paired with outdoor weather."""
+    parsed = _parse_temperature(temperature)
+    parsed_outdoor = _parse_temperature(outdoor_temperature)
 
-    parsed: float | None
-    try:
-        if temperature is None or str(temperature).strip().lower() in ("unknown", "unavailable", "none", ""):
-            parsed = None
-        else:
-            parsed = float(temperature)
-            if math.isnan(parsed) or math.isinf(parsed):
-                parsed = None
-    except (TypeError, ValueError):
-        parsed = None
+    if show_outdoor or outdoor_temperature is not None:
+        return _render_dual_temperature_screen(
+            indoor_val=parsed,
+            outdoor_val=parsed_outdoor,
+            unit=unit,
+            outdoor_condition=outdoor_condition,
+        )
+
+    img = Image.new("RGB", (32, 32), (0, 0, 0))
 
     glass = (205, 218, 228)
     tick = (120, 138, 155)

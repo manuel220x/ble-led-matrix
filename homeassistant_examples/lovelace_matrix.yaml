@@ -45,3 +45,5 @@ views:
             name: Printer Online
           - entity: sensor.plant_temperature
             name: Room Temperature (DHT22)
+          - entity: weather.home
+            name: Outdoor Weather (Met.no)

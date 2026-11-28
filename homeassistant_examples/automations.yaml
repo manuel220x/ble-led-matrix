@@ -34,6 +34,10 @@
     - trigger: state
       entity_id: sensor.plant_temperature
       id: temp_update
+    - trigger: state
+      entity_id: weather.home
+      attribute: temperature
+      id: temp_update
   conditions:
     - condition: state
       entity_id: light.idotmatrix_32x32
@@ -77,5 +81,6 @@
             - action: idotmatrix.show_temperature
               data:
                 temperature_entity: sensor.plant_temperature
+                outdoor_entity: weather.home
                 unit: C
   mode: restart

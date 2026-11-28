@@ -72,6 +72,60 @@ class TestMatrixRenderers(unittest.TestCase):
         self.assertGreater(cold_px[2], cold_px[0])
         self.assertGreater(warm_px[0], warm_px[2])
 
+    def test_dual_temperature_conditions_and_values(self) -> None:
+        conditions = (
+            "sunny",
+            "clear-night",
+            "partlycloudy",
+            "cloudy",
+            "rainy",
+            "pouring",
+            "lightning-rainy",
+            "snowy",
+            "fog",
+            None,
+        )
+        for cond in conditions:
+            img = renderer.render_temperature_screen(
+                17.5,
+                unit="C",
+                outdoor_temperature=16.5,
+                outdoor_condition=cond,
+                show_outdoor=True,
+            )
+            self._assert_valid_32x32_image(img)
+            top_lit = sum(1 for y in range(2, 12) for x in range(32) if img.getpixel((x, y)) != (0, 0, 0))
+            div_lit = sum(1 for x in range(32) if img.getpixel((x, 15)) != (0, 0, 0))
+            bot_lit = sum(1 for y in range(19, 29) for x in range(32) if img.getpixel((x, y)) != (0, 0, 0))
+            self.assertGreater(top_lit, 20)
+            self.assertGreater(div_lit, 10)
+            self.assertGreater(bot_lit, 20)
+
+        for in_val, out_val in ((-12.5, 102.4), (None, "unavailable"), ("unknown", 22.1)):
+            img = renderer.render_temperature_screen(
+                in_val,
+                unit="C",
+                outdoor_temperature=out_val,
+                outdoor_condition="partlycloudy",
+                show_outdoor=True,
+            )
+            self._assert_valid_32x32_image(img)
+
+    def test_dual_temperature_independent_color_zones(self) -> None:
+        img = renderer.render_temperature_screen(
+            30.5,
+            unit="C",
+            outdoor_temperature=12.0,
+            outdoor_condition="cloudy",
+            show_outdoor=True,
+        )
+        # Top row right-aligned indoor digits should be red-dominant; bottom outdoor digits blue/cyan-dominant
+        top_pixels = [img.getpixel((x, y)) for y in range(4, 11) for x in range(12, 31) if img.getpixel((x, y)) != (0, 0, 0)]
+        bot_pixels = [img.getpixel((x, y)) for y in range(21, 28) for x in range(12, 31) if img.getpixel((x, y)) != (0, 0, 0)]
+        self.assertTrue(top_pixels and bot_pixels)
+        self.assertGreater(top_pixels[0][0], top_pixels[0][2])
+        self.assertGreater(bot_pixels[0][2], bot_pixels[0][0])
+
     def test_presets(self) -> None:
         for preset in ("ha", "heart", "testcard"):
             img = renderer.render_preset_image(preset)

@@ -14,6 +14,7 @@ DEFAULT_PRINTER_STATUS_ENTITY = "sensor.estancia_bambu_printer_print_status"
 DEFAULT_PRINTER_PROGRESS_ENTITY = "sensor.estancia_bambu_printer_print_progress"
 DEFAULT_PRINTER_ONLINE_ENTITY = "binary_sensor.estancia_bambu_printer_online"
 DEFAULT_TEMPERATURE_ENTITY = "sensor.plant_temperature"
+DEFAULT_OUTDOOR_WEATHER_ENTITY = "weather.home"
 
 CLOCK_STYLE_MAP: dict[str, int] = {
     "RGB Swipe Outline": 0,

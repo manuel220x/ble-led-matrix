@@ -18,6 +18,7 @@ from .const import (
     CONF_MAC,
     CONF_NAME,
     DEFAULT_NAME,
+    DEFAULT_OUTDOOR_WEATHER_ENTITY,
     DEFAULT_PRINTER_ONLINE_ENTITY,
     DEFAULT_PRINTER_PROGRESS_ENTITY,
     DEFAULT_PRINTER_STATUS_ENTITY,
@@ -128,8 +129,11 @@ SERVICE_SHOW_TEMP_SCHEMA = vol.Schema(
     {
         **_TARGET_FIELDS,
         vol.Optional("temperature_entity", default=DEFAULT_TEMPERATURE_ENTITY): cv.entity_id,
+        vol.Optional("outdoor_entity", default=DEFAULT_OUTDOOR_WEATHER_ENTITY): vol.Any(None, "", cv.entity_id),
         vol.Optional("unit", default="C"): vol.In(["C", "F", "c", "f"]),
         vol.Optional("temperature_override"): vol.Coerce(float),
+        vol.Optional("outdoor_temperature_override"): vol.Coerce(float),
+        vol.Optional("outdoor_condition_override"): cv.string,
     }
 )
 
@@ -242,8 +246,11 @@ def _register_services(hass: HomeAssistant) -> None:
         for hub in _resolve_hubs(hass, call):
             await hub.async_show_temperature(
                 temperature_entity=call.data["temperature_entity"],
+                outdoor_entity=call.data.get("outdoor_entity") or None,
                 unit=call.data["unit"].upper(),
                 temperature_override=call.data.get("temperature_override"),
+                outdoor_temperature_override=call.data.get("outdoor_temperature_override"),
+                outdoor_condition_override=call.data.get("outdoor_condition_override"),
             )
 
     hass.services.async_register(DOMAIN, "show_text", _handle_show_text, schema=SERVICE_SHOW_TEXT_SCHEMA)
