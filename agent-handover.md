@@ -157,6 +157,7 @@ await client.disconnect()
 * **Dashboard Renderer & 5-Minute Rotation Automation:**
   * [`custom_components/idotmatrix/renderer.py`](./custom_components/idotmatrix/renderer.py) generates 32x32 pixel-art PNG frames in memory via Pillow for:
     1. **Bambu Lab Printer Status** (`sensor.estancia_bambu_printer_print_status`, `sensor.estancia_bambu_printer_print_progress`, `binary_sensor.estancia_bambu_printer_online`)
-    2. **Room Temperature** (`sensor.plant_temperature` from DHT22 via MQTT)
+    2. **Indoor + Outdoor Temperature** (`sensor.plant_temperature` from DHT22 via MQTT + `weather.home`)
   * `input_select.idotmatrix_active_screen` + two automations in `automations.yaml` rotate screens every 5 minutes (`time_pattern: minutes: "/5"`) and live-refresh when the currently visible sensor updates.
+  * **DIY RAM Mode & Auto-Recovery:** Frequent dashboard frames use DIY raw RGB mode (`ImageMode.EnableDIY` + `upload_image_pixeldata`) with MD5 frame deduplication so repeated `TYPE_STATIC_IMAGE` (`0x02`) uploads cannot saturate internal storage (`0500020000`). If any upload raises `UploadError`, `_recover_from_upload_error()` automatically runs `clear_storage()` + `common.reset()` + brightness restore and retries; `button.idotmatrix_32x32_reset_clear_storage` / `idotmatrix.reset_device` also expose manual recovery.
   * Idle BLE auto-disconnect (`45s`) releases `hci0` between updates and reconnects cleanly via `habluetooth` on the next command.

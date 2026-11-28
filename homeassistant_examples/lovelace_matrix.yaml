@@ -32,6 +32,8 @@ views:
             name: Sync RTC & Device Info
           - entity: button.idotmatrix_32x32_freeze_toggle
             name: Freeze / Pause
+          - entity: button.idotmatrix_32x32_reset_clear_storage
+            name: Reset & Clear Storage
 
       - type: entities
         title: Live Dashboard Sources

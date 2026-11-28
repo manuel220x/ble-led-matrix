@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime
+import hashlib
 import logging
 from pathlib import Path
 from typing import Any, Awaitable, Callable, TypeVar
@@ -117,6 +118,8 @@ class IDotMatrixHub:
         self._idle_handle: asyncio.TimerHandle | None = None
         self._unsub_bt: CALLBACK_TYPE | None = None
         self._is_connected = False
+        self._in_diy_mode = False
+        self._last_frame_digest: str | None = None
         self._shutting_down = False
 
         # Tracked entity state
@@ -194,6 +197,7 @@ class IDotMatrixHub:
 
     async def _on_client_disconnected(self) -> None:
         self._is_connected = False
+        self._in_diy_mode = False
 
     def async_start(self) -> None:
         """Start passive/active Bluetooth advertisement tracking for fresh BLEDevice updates."""
@@ -254,6 +258,7 @@ class IDotMatrixHub:
                     _LOGGER.debug("Idle disconnect warning for %s: %s", self.mac, err)
                 finally:
                     self._is_connected = False
+                    self._in_diy_mode = False
 
     async def async_shutdown(self) -> None:
         """Cleanly disconnect and release Bluetooth callbacks."""
@@ -270,6 +275,7 @@ class IDotMatrixHub:
                     _LOGGER.debug("Shutdown disconnect warning for %s: %s", self.mac, err)
                 finally:
                     self._is_connected = False
+                    self._in_diy_mode = False
 
     def _refresh_ble_device(self) -> None:
         ble_dev = bluetooth.async_ble_device_from_address(self.hass, self.mac, connectable=True)
@@ -282,8 +288,29 @@ class IDotMatrixHub:
             await self._client.connect()
             self._is_connected = True
 
+    async def _recover_from_upload_error(self) -> None:
+        """Clear storage and soft-reset the MCU after an UploadError (0500020000)."""
+        _LOGGER.info("Attempting storage clear & MCU reset recovery for %s...", self.mac)
+        try:
+            await self._ensure_connected()
+            await self._client.gif.clear_storage()
+            await asyncio.sleep(0.3)
+            await self._client.common.reset()
+            await asyncio.sleep(1.5)
+            await self._client.set_brightness(self.brightness_pct)
+            self._in_diy_mode = False
+        except Exception as rec_err:  # noqa: BLE001
+            _LOGGER.warning("Upload recovery failed for %s (%s); forcing BLE reconnect", self.mac, rec_err)
+            self._is_connected = False
+            self._in_diy_mode = False
+            try:
+                await self._client.disconnect()
+            except Exception:  # noqa: BLE001
+                pass
+            await asyncio.sleep(0.5)
+
     async def _run_command(self, action: Callable[[IDotMatrixClient], Awaitable[_T]]) -> _T:
-        """Serialize BLE operations, reconnect cleanly on stale link, and schedule idle release."""
+        """Serialize BLE operations, recover from upload/BLE errors, and schedule idle release."""
         async with self._cmd_lock:
             self._cancel_idle_timer()
             last_exc: Exception | None = None
@@ -296,11 +323,23 @@ class IDotMatrixHub:
                     self._schedule_idle_disconnect()
                     self._notify_listeners()
                     return result
+                except UploadError as err:
+                    last_exc = err
+                    self._last_frame_digest = None
+                    self._in_diy_mode = False
+                    _LOGGER.warning(
+                        "Upload rejected by %s on attempt %d: %s",
+                        self.mac,
+                        attempt + 1,
+                        err,
+                    )
+                    if attempt == 0:
+                        await self._recover_from_upload_error()
+                        continue
                 except (
                     BleakError,
                     TimeoutError,
                     OSError,
-                    UploadError,
                     EOFError,
                     AssertionError,
                     RuntimeError,
@@ -313,6 +352,7 @@ class IDotMatrixHub:
                         err,
                     )
                     self._is_connected = False
+                    self._in_diy_mode = False
                     try:
                         await self._client.disconnect()
                     except Exception:  # noqa: BLE001
@@ -371,6 +411,8 @@ class IDotMatrixHub:
                 self.effect = None
                 self.active_mode = "color"
                 self.active_screen = None
+                self._in_diy_mode = False
+                self._last_frame_digest = None
 
         await self._run_command(_action)
 
@@ -387,6 +429,8 @@ class IDotMatrixHub:
             self.effect = effect_name
             self.active_mode = "clock"
             self.active_screen = "Clock"
+            self._in_diy_mode = False
+            self._last_frame_digest = None
             return
         if effect_name in LIGHT_EFFECT_TO_EFFECT:
             style = LIGHT_EFFECT_TO_EFFECT[effect_name]
@@ -394,6 +438,8 @@ class IDotMatrixHub:
             self.effect = effect_name
             self.active_mode = "effect"
             self.active_screen = None
+            self._in_diy_mode = False
+            self._last_frame_digest = None
             return
         raise HomeAssistantError(f"Unknown iDotMatrix light effect: {effect_name}")
 
@@ -401,6 +447,8 @@ class IDotMatrixHub:
         async def _action(client: IDotMatrixClient) -> None:
             await client.turn_off()
             self.is_on = False
+            self._in_diy_mode = False
+            self._last_frame_digest = None
 
         await self._run_command(_action)
 
@@ -410,6 +458,7 @@ class IDotMatrixHub:
         async def _action(client: IDotMatrixClient) -> None:
             await client.set_brightness(pct)
             self.brightness_pct = pct
+            self._last_frame_digest = None
 
         await self._run_command(_action)
 
@@ -443,6 +492,8 @@ class IDotMatrixHub:
             self.rgb_color = rgb
             self.active_mode = "clock"
             self.active_screen = "Clock"
+            self._in_diy_mode = False
+            self._last_frame_digest = None
             self.effect = next(
                 (name for name, idx in LIGHT_EFFECT_TO_CLOCK.items() if idx == style_clamped),
                 None,
@@ -461,6 +512,8 @@ class IDotMatrixHub:
             self.is_on = True
             self.active_mode = "effect"
             self.active_screen = None
+            self._in_diy_mode = False
+            self._last_frame_digest = None
             self.effect = next(
                 (name for name, idx in LIGHT_EFFECT_TO_EFFECT.items() if idx == style_clamped),
                 None,
@@ -505,6 +558,8 @@ class IDotMatrixHub:
             self.effect = None
             self.active_mode = "text"
             self.active_screen = None
+            self._in_diy_mode = False
+            self._last_frame_digest = None
 
         await self._run_command(_action)
 
@@ -517,14 +572,31 @@ class IDotMatrixHub:
         rgb_img = img.convert("RGB")
         if rgb_img.size != (32, 32):
             rgb_img = rgb_img.resize((32, 32), Image.Resampling.NEAREST)
+        digest = hashlib.md5(rgb_img.tobytes()).hexdigest()
+
+        if (
+            self.is_on
+            and self.active_mode == mode_label
+            and self.last_error is None
+            and self._last_frame_digest == digest
+        ):
+            if screen_label is not None and self.active_screen != screen_label:
+                self.active_screen = screen_label
+                self._notify_listeners()
+            return
+
         get_pixels = getattr(rgb_img, "get_flattened_data", rgb_img.getdata)
         pixels = list(get_pixels())
 
         async def _action(client: IDotMatrixClient) -> None:
-            await client.image.show_image_pixeldata(pixels, png=True)
+            if not self._in_diy_mode:
+                await client.image.set_mode(ImageMode.EnableDIY)
+                self._in_diy_mode = True
+            await client.image.upload_image_pixeldata(pixels)
             self.is_on = True
             self.effect = None
             self.active_mode = mode_label
+            self._last_frame_digest = digest
             if screen_label is not None:
                 self.active_screen = screen_label
 
@@ -545,14 +617,18 @@ class IDotMatrixHub:
 
             async def _action(client: IDotMatrixClient) -> None:
                 if diy:
-                    await client.image.set_mode(ImageMode.EnableDIY)
+                    if not self._in_diy_mode:
+                        await client.image.set_mode(ImageMode.EnableDIY)
+                        self._in_diy_mode = True
                     await client.image.upload_image_file(path, resize_mode=rmode, palletize=False)
                 else:
+                    self._in_diy_mode = False
                     await client.image.show_image_file(path, resize_mode=rmode, png=True)
                 self.is_on = True
                 self.effect = None
                 self.active_mode = "image"
                 self.active_screen = None
+                self._last_frame_digest = None
 
             await self._run_command(_action)
             return
@@ -583,6 +659,8 @@ class IDotMatrixHub:
             self.effect = None
             self.active_mode = "gif"
             self.active_screen = None
+            self._in_diy_mode = False
+            self._last_frame_digest = None
 
         await self._run_command(_action)
 
@@ -595,6 +673,27 @@ class IDotMatrixHub:
             await client.graffiti.set_pixel(rgb, (px, py))
             self.is_on = True
             self.active_mode = "graffiti"
+            self.active_screen = None
+            self._in_diy_mode = False
+            self._last_frame_digest = None
+
+        await self._run_command(_action)
+
+    async def async_reset_device(self, clear_storage: bool = True) -> None:
+        """Clear stored materials, reset the panel controller, and restore brightness."""
+
+        async def _action(client: IDotMatrixClient) -> None:
+            if clear_storage:
+                await client.gif.clear_storage()
+                await asyncio.sleep(0.3)
+            await client.common.reset()
+            await asyncio.sleep(1.5)
+            await client.set_brightness(self.brightness_pct)
+            self._in_diy_mode = False
+            self._last_frame_digest = None
+            self.is_on = True
+            self.effect = None
+            self.active_mode = "idle"
             self.active_screen = None
 
         await self._run_command(_action)

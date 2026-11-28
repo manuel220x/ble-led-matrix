@@ -55,6 +55,7 @@ class TestComponentConsistency(unittest.TestCase):
             "set_pixel",
             "show_printer_status",
             "show_temperature",
+            "reset_device",
         }
         self.assertEqual(top_keys, expected_services)
 

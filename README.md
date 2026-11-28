@@ -164,12 +164,16 @@ Store your panel's BLE MAC address in Home Assistant's `secrets.yaml` (never in 
   * `light.idotmatrix_32x32` — Power ON/OFF, brightness (5–100%), solid RGB color, and built-in clock/effect presets
   * `select.idotmatrix_32x32_screen` — Quick switch (`Printer Status`, `Room Temperature`, `Clock`, `Home Assistant`)
   * `switch.idotmatrix_32x32_flip_180` — Rotate screen 180°
-  * `button.idotmatrix_32x32_sync_time` & `button.idotmatrix_32x32_freeze_toggle` — Sync RTC/firmware info & freeze/pause
+  * `button.idotmatrix_32x32_sync_time`, `button.idotmatrix_32x32_freeze_toggle`, and `button.idotmatrix_32x32_reset_clear_storage` — Sync RTC/firmware info, freeze/pause, & reset/clear device storage
   * `sensor.idotmatrix_32x32_mode` — Current display mode, active screen, firmware version, and diagnostics
 * **Services (`idotmatrix.*`):**
   * `idotmatrix.show_printer_status` — Renders a 32x32 Bambu Lab printer status & completion percentage bar (`running`, `pause`, `prepare`, `finish`, `idle`, `failed`, `offline`)
   * `idotmatrix.show_temperature` — Renders a 32x32 dual indoor (`sensor.plant_temperature`) and outdoor (`weather.home` temperature + weather icon) screen (or indoor-only thermometer view when `outdoor_entity` is empty)
-  * `idotmatrix.show_text`, `idotmatrix.show_image`, `idotmatrix.show_gif`, `idotmatrix.show_clock`, `idotmatrix.show_effect`, `idotmatrix.set_pixel`
+  * `idotmatrix.show_text`, `idotmatrix.show_image`, `idotmatrix.show_gif`, `idotmatrix.show_clock`, `idotmatrix.show_effect`, `idotmatrix.set_pixel`, `idotmatrix.reset_device`
+
+### Dashboard Frame Reliability
+
+Frequent dashboard refreshes (`show_printer_status` and `show_temperature`) upload directly to the panel's RAM framebuffer using DIY raw RGB mode (`set_mode(EnableDIY)` + `upload_image_pixeldata`) and skip redundant uploads when the rendered 32x32 frame is identical. If a static image or GIF upload ever receives `0500020000` (`UploadError`), the hub automatically runs `clear_storage()` + `common.reset()` and retries.
 
 ### Running Unit Tests
 

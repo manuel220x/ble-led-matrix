@@ -328,3 +328,18 @@ show_temperature:
             - lightning-rainy
             - snowy
             - fog
+
+reset_device:
+  name: Reset & Clear Storage
+  description: Clear stored panel materials, soft-reset the iDotMatrix controller, and restore brightness.
+  fields:
+    entity_id:
+      name: Matrix Entity
+      selector:
+        entity:
+          integration: idotmatrix
+    clear_storage:
+      name: Clear Device Material Storage
+      default: true
+      selector:
+        boolean:

@@ -20,7 +20,13 @@ async def async_setup_entry(
 ) -> None:
     """Set up iDotMatrix button entities."""
     hub: IDotMatrixHub = entry.runtime_data
-    async_add_entities([IDotMatrixSyncButton(hub), IDotMatrixFreezeButton(hub)])
+    async_add_entities(
+        [
+            IDotMatrixSyncButton(hub),
+            IDotMatrixFreezeButton(hub),
+            IDotMatrixResetButton(hub),
+        ]
+    )
 
 
 class _BaseIDotMatrixButton(ButtonEntity):
@@ -58,3 +64,13 @@ class IDotMatrixFreezeButton(_BaseIDotMatrixButton):
 
     async def async_press(self) -> None:
         await self._hub.async_toggle_freeze()
+
+
+class IDotMatrixResetButton(_BaseIDotMatrixButton):
+    """Clears stored materials, resets the matrix controller, and restores brightness."""
+
+    def __init__(self, hub: IDotMatrixHub) -> None:
+        super().__init__(hub, "reset", "Reset & Clear Storage", "mdi:restart-alert")
+
+    async def async_press(self) -> None:
+        await self._hub.async_reset_device(clear_storage=True)

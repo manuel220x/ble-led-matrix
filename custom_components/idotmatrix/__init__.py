@@ -137,6 +137,13 @@ SERVICE_SHOW_TEMP_SCHEMA = vol.Schema(
     }
 )
 
+SERVICE_RESET_SCHEMA = vol.Schema(
+    {
+        **_TARGET_FIELDS,
+        vol.Optional("clear_storage", default=True): cv.boolean,
+    }
+)
+
 
 def _resolve_hubs(hass: HomeAssistant, call: ServiceCall) -> list[IDotMatrixHub]:
     hubs: dict[str, IDotMatrixHub] = hass.data.get(DOMAIN, {})
@@ -253,6 +260,10 @@ def _register_services(hass: HomeAssistant) -> None:
                 outdoor_condition_override=call.data.get("outdoor_condition_override"),
             )
 
+    async def _handle_reset_device(call: ServiceCall) -> None:
+        for hub in _resolve_hubs(hass, call):
+            await hub.async_reset_device(clear_storage=call.data["clear_storage"])
+
     hass.services.async_register(DOMAIN, "show_text", _handle_show_text, schema=SERVICE_SHOW_TEXT_SCHEMA)
     hass.services.async_register(DOMAIN, "show_image", _handle_show_image, schema=SERVICE_SHOW_IMAGE_SCHEMA)
     hass.services.async_register(DOMAIN, "show_gif", _handle_show_gif, schema=SERVICE_SHOW_GIF_SCHEMA)
@@ -265,6 +276,7 @@ def _register_services(hass: HomeAssistant) -> None:
     hass.services.async_register(
         DOMAIN, "show_temperature", _handle_show_temperature, schema=SERVICE_SHOW_TEMP_SCHEMA
     )
+    hass.services.async_register(DOMAIN, "reset_device", _handle_reset_device, schema=SERVICE_RESET_SCHEMA)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
