@@ -15,10 +15,10 @@ MAX_MAZE_FRAMES = 96
 MAZE_COLORS = 16
 MAZE_MAX_SIZE_KB = 28
 
-CARVE_FRAME_MS = 70
-HOLD_COMPLETE_MS = 350
-EXPLORE_FRAME_MS = 70
-SOLVE_FRAME_MS = 65
+CARVE_FRAME_MS = 180
+HOLD_COMPLETE_MS = 900
+EXPLORE_FRAME_MS = 220
+SOLVE_FRAME_MS = 190
 HOLD_SOLVED_MS = 1400
 
 GRID_CELLS = 15
@@ -175,8 +175,8 @@ def generate_maze_frames(seed: int) -> tuple[list[Image.Image], list[int]]:
     frames: list[Image.Image] = []
     durations: list[int] = []
 
-    # 1. Carving phase (~28 frames)
-    for idx in _sample_indices(len(carved_history), 28):
+    # 1. Carving phase (~26 frames)
+    for idx in _sample_indices(len(carved_history), 26):
         passages, head_px = carved_history[idx]
         frame = _base_maze_image(passages)
         frame.putpixel(START_PX, COLOR_START)
@@ -193,9 +193,9 @@ def generate_maze_frames(seed: int) -> tuple[list[Image.Image], list[int]]:
     frames.append(complete_frame)
     durations.append(HOLD_COMPLETE_MS)
 
-    # 3. BFS exploration waves (~16 frames)
+    # 3. BFS exploration waves (~18 frames)
     waves, pixel_path = _solve_bfs(adj)
-    for idx in _sample_indices(len(waves), 16):
+    for idx in _sample_indices(len(waves), 18):
         explored_px, frontier_px = waves[idx]
         frame = _base_maze_image(final_passages)
         for p in explored_px:
@@ -207,8 +207,8 @@ def generate_maze_frames(seed: int) -> tuple[list[Image.Image], list[int]]:
         frames.append(frame)
         durations.append(EXPLORE_FRAME_MS)
 
-    # 4. Pathfinding solver dot + glowing trail (~28 frames)
-    solve_indices = _sample_indices(len(pixel_path), 28)
+    # 4. Pathfinding solver dot + glowing trail (~38 frames)
+    solve_indices = _sample_indices(len(pixel_path), 38)
     for idx in solve_indices:
         frame = _base_maze_image(final_passages)
         for p in pixel_path[: idx + 1]:
@@ -221,14 +221,15 @@ def generate_maze_frames(seed: int) -> tuple[list[Image.Image], list[int]]:
         frames.append(frame)
         durations.append(SOLVE_FRAME_MS)
 
-    # 5. Final solved hold frame
+    # 5. Final solved hold frames (2 * 1400ms = 2.8s without hitting 1-byte delay cap)
     solved_frame = _base_maze_image(final_passages)
     for p in pixel_path:
         solved_frame.putpixel(p, COLOR_SOLVED)
     solved_frame.putpixel(START_PX, COLOR_START)
     solved_frame.putpixel(GOAL_PX, COLOR_GOAL)
-    frames.append(solved_frame)
-    durations.append(HOLD_SOLVED_MS)
+    for _ in range(2):
+        frames.append(solved_frame)
+        durations.append(HOLD_SOLVED_MS)
 
     if len(frames) > MAX_MAZE_FRAMES:
         raise ValueError(f"Maze frame count {len(frames)} exceeds MAX_MAZE_FRAMES ({MAX_MAZE_FRAMES})")
@@ -281,7 +282,7 @@ def compile_maze_gif(output_path: Path, seed: int) -> Path:
 def get_or_compile_maze_gif(cache_dir: Path, seed: int) -> Path:
     """Return a cached maze GIF for seed in [0, MAZE_POOL_SIZE), compiling if missing."""
     pool_seed = int(seed) % MAZE_POOL_SIZE
-    target = cache_dir / f"maze_v1_seed_{pool_seed}.gif"
+    target = cache_dir / f"maze_v2_seed_{pool_seed}.gif"
     if target.is_file() and target.stat().st_size > 0:
         return target
     return compile_maze_gif(target, pool_seed)

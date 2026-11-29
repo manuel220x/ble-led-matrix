@@ -31,6 +31,8 @@ class TestMazeGenerator(unittest.TestCase):
             self.assertGreaterEqual(len(frames), 25)
             self.assertLessEqual(len(frames), maze.MAX_MAZE_FRAMES)
             self.assertEqual(len(frames), len(durations))
+            self.assertGreaterEqual(sum(durations), 15000)
+            self.assertTrue(all(50 <= d <= 2000 for d in durations))
             for frame in frames:
                 self.assertEqual(frame.mode, "RGB")
                 self.assertEqual(frame.size, (32, 32))
@@ -62,7 +64,7 @@ class TestMazeGenerator(unittest.TestCase):
 
             # Second call with wrapped seed reuses exact cached file
             cached_again = maze.get_or_compile_maze_gif(cache_dir, maze.MAZE_POOL_SIZE)
-            self.assertEqual(cached_again, cache_dir / "maze_v1_seed_0.gif")
+            self.assertEqual(cached_again, cache_dir / "maze_v2_seed_0.gif")
 
 
 if __name__ == "__main__":
