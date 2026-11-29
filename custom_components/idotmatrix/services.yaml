@@ -343,3 +343,21 @@ reset_device:
       default: true
       selector:
         boolean:
+
+show_maze:
+  name: Show Maze Generator & Solver
+  description: Compile (or load from bounded 6-seed cache) and display an animated 32x32 maze carving & pathfinding GIF.
+  fields:
+    entity_id:
+      name: Matrix Entity
+      selector:
+        entity:
+          integration: idotmatrix
+    seed:
+      name: Maze Seed (0-5)
+      description: Optional seed from the 6-maze bounded pool (rotates automatically if omitted).
+      selector:
+        number:
+          min: 0
+          max: 5
+          mode: box

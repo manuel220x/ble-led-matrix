@@ -155,20 +155,21 @@ Because the Home Assistant Docker container only mounts `/config`, deploy by cop
 Store your panel's BLE MAC address in Home Assistant's `secrets.yaml` (never in git), add the YAML import block or use the Home Assistant UI Bluetooth auto-discovery flow, and copy the example dashboard/automations from [`homeassistant_examples/`](./homeassistant_examples):
 
 * [`homeassistant_examples/configuration.yaml.snippet`](./homeassistant_examples/configuration.yaml.snippet) — `idotmatrix:` config entry import + `input_select.idotmatrix_active_screen`
-* [`homeassistant_examples/automations.yaml`](./homeassistant_examples/automations.yaml) — 5-minute rotating 2-screen dashboard (`printer` ↔ `temperature`, with live updates)
+* [`homeassistant_examples/automations.yaml`](./homeassistant_examples/automations.yaml) — 5-minute rotating 3-screen dashboard (`printer` → `temperature` → `maze`, with live sensor updates)
 * [`homeassistant_examples/lovelace_matrix.yaml`](./homeassistant_examples/lovelace_matrix.yaml) — Lovelace dashboard view
 
 ### Exposed Entities & Services
 
 * **Entities:**
   * `light.idotmatrix_32x32` — Power ON/OFF, brightness (5–100%), solid RGB color, and built-in clock/effect presets
-  * `select.idotmatrix_32x32_screen` — Quick switch (`Printer Status`, `Room Temperature`, `Clock`, `Home Assistant`)
+  * `select.idotmatrix_32x32_screen` — Quick switch (`Printer Status`, `Room Temperature`, `Maze Solver`, `Clock`, `Home Assistant`)
   * `switch.idotmatrix_32x32_flip_180` — Rotate screen 180°
   * `button.idotmatrix_32x32_sync_time`, `button.idotmatrix_32x32_freeze_toggle`, and `button.idotmatrix_32x32_reset_clear_storage` — Sync RTC/firmware info, freeze/pause, & reset/clear device storage
   * `sensor.idotmatrix_32x32_mode` — Current display mode, active screen, firmware version, and diagnostics
 * **Services (`idotmatrix.*`):**
   * `idotmatrix.show_printer_status` — Renders a 32x32 Bambu Lab printer status & completion percentage bar (`running`, `pause`, `prepare`, `finish`, `idle`, `failed`, `offline`)
   * `idotmatrix.show_temperature` — Renders a 32x32 dual indoor (`sensor.plant_temperature`) and outdoor (`weather.home` temperature + weather icon) screen (or indoor-only thermometer view when `outdoor_entity` is empty)
+  * `idotmatrix.show_maze` — Modular pre-compiled GIF generator (`modes/maze.py`, 6-seed bounded pool, ≤ 96 frames, ≤ 28 KB) animating maze carving, BFS wave exploration, and shortest-path solving
   * `idotmatrix.show_text`, `idotmatrix.show_image`, `idotmatrix.show_gif`, `idotmatrix.show_clock`, `idotmatrix.show_effect`, `idotmatrix.set_pixel`, `idotmatrix.reset_device`
 
 ### Dashboard Frame Reliability

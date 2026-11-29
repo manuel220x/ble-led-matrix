@@ -45,6 +45,12 @@ from .renderer import (
     render_printer_screen,
     render_temperature_screen,
 )
+from .modes.maze import (
+    MAZE_COLORS,
+    MAZE_MAX_SIZE_KB,
+    MAZE_POOL_SIZE,
+    get_or_compile_maze_gif,
+)
 
 _LOGGER = logging.getLogger(__name__)
 _T = TypeVar("_T")
@@ -120,6 +126,8 @@ class IDotMatrixHub:
         self._is_connected = False
         self._in_diy_mode = False
         self._last_frame_digest: str | None = None
+        self._maze_seed_index: int = 0
+        self._cache_dir = Path(hass.config.path(".idotmatrix_cache"))
         self._shutting_down = False
 
         # Tracked entity state
@@ -772,12 +780,46 @@ class IDotMatrixHub:
         )
         await self.async_show_pil_image(img, mode_label="room_temperature", screen_label="Room Temperature")
 
+    async def async_show_maze(self, seed: int | None = None) -> None:
+        """Compile/load a bounded Maze Generator & Solver GIF and upload it."""
+        if seed is None:
+            chosen_seed = self._maze_seed_index
+            self._maze_seed_index = (self._maze_seed_index + 1) % MAZE_POOL_SIZE
+        else:
+            chosen_seed = int(seed) % MAZE_POOL_SIZE
+
+        gif_path = await asyncio.to_thread(
+            get_or_compile_maze_gif,
+            self._cache_dir / "maze",
+            chosen_seed,
+        )
+
+        async def _action(client: IDotMatrixClient) -> None:
+            await client.gif.upload_gif_file(
+                gif_path,
+                resize_mode=ResizeMode.FIT,
+                palletize=True,
+                colors=MAZE_COLORS,
+                shared_palette=True,
+                max_size_kb=MAZE_MAX_SIZE_KB,
+            )
+            self.is_on = True
+            self.effect = None
+            self.active_mode = "maze"
+            self.active_screen = "Maze Solver"
+            self._in_diy_mode = False
+            self._last_frame_digest = None
+
+        await self._run_command(_action)
+
     async def async_select_screen(self, option: str) -> None:
         """Switch the matrix to one of the predefined dashboard screens."""
         if option == "Printer Status":
             await self.async_show_printer_status()
         elif option == "Room Temperature":
             await self.async_show_temperature()
+        elif option == "Maze Solver":
+            await self.async_show_maze()
         elif option == "Clock":
             await self.async_show_clock()
         elif option == "Home Assistant":

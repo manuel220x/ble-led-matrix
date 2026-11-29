@@ -77,6 +77,7 @@ TEXT_COLOR_MODES: dict[str, int] = {
 SCREEN_OPTIONS: list[str] = [
     "Printer Status",
     "Room Temperature",
+    "Maze Solver",
     "Clock",
     "Home Assistant",
 ]

@@ -42,6 +42,7 @@ class TestComponentConsistency(unittest.TestCase):
         self.assertLessEqual(len(const.DEFAULT_EFFECT_COLORS), 7)
         self.assertIn("Printer Status", const.SCREEN_OPTIONS)
         self.assertIn("Room Temperature", const.SCREEN_OPTIONS)
+        self.assertIn("Maze Solver", const.SCREEN_OPTIONS)
 
     def test_services_yaml_and_translations(self) -> None:
         raw_services = (COMP_DIR / "services.yaml").read_text(encoding="utf-8")
@@ -56,6 +57,7 @@ class TestComponentConsistency(unittest.TestCase):
             "show_printer_status",
             "show_temperature",
             "reset_device",
+            "show_maze",
         }
         self.assertEqual(top_keys, expected_services)
 

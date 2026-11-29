@@ -83,4 +83,10 @@
                 temperature_entity: sensor.plant_temperature
                 outdoor_entity: weather.home
                 unit: C
+        - conditions:
+            - condition: state
+              entity_id: input_select.idotmatrix_active_screen
+              state: "maze"
+          sequence:
+            - action: idotmatrix.show_maze
   mode: restart
