@@ -67,6 +67,21 @@ views:
             name: Daily 24h Sprite DB Refresh
 
       - type: entities
+        title: Sleep Window (Auto Off / Wake)
+        state_color: true
+        entities:
+          - entity: input_datetime.idotmatrix_sleep_start
+            name: Sleep Window Start
+          - entity: input_datetime.idotmatrix_sleep_end
+            name: Sleep Window End (Wake)
+          - entity: switch.idotmatrix_32x32_sleep_schedule
+            name: Sala Sleep Window
+          - entity: switch.idotmatrix_cuarto_sleep_schedule
+            name: Cuarto Sleep Window
+          - entity: automation.idotmatrix_sleep_window_schedule
+            name: Sleep Window Automation
+
+      - type: entities
         title: Sala Matrix
         state_color: true
         entities:

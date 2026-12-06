@@ -141,3 +141,125 @@
       data:
         force: true
   mode: single
+
+- id: idotmatrix_sleep_window
+  alias: "iDotMatrix: Sleep Window Schedule"
+  description: Turn off sleep-enabled panels during the configured sleep window and wake them afterward.
+  triggers:
+    - trigger: time
+      at: input_datetime.idotmatrix_sleep_start
+      id: sleep_start
+    - trigger: time
+      at: input_datetime.idotmatrix_sleep_end
+      id: sleep_end
+    - trigger: homeassistant
+      event: start
+      id: ha_start
+    - trigger: state
+      entity_id:
+        - input_datetime.idotmatrix_sleep_start
+        - input_datetime.idotmatrix_sleep_end
+      id: sleep_window_changed
+    - trigger: state
+      entity_id:
+        - switch.idotmatrix_32x32_sleep_schedule
+        - switch.idotmatrix_cuarto_sleep_schedule
+      to: "on"
+      id: sleep_switch_enabled
+  actions:
+    - if:
+        - condition: template
+          value_template: "{{ trigger.id == 'ha_start' }}"
+      then:
+        - delay: "00:00:15"
+        - if:
+            - condition: template
+              value_template: >-
+                {{ states('input_datetime.idotmatrix_sleep_start') in ['unknown', 'unavailable', '00:00:00']
+                   and states('input_datetime.idotmatrix_sleep_end') in ['unknown', 'unavailable', '00:00:00'] }}
+          then:
+            - action: input_datetime.set_datetime
+              target:
+                entity_id: input_datetime.idotmatrix_sleep_start
+              data:
+                time: "01:00:00"
+            - action: input_datetime.set_datetime
+              target:
+                entity_id: input_datetime.idotmatrix_sleep_end
+              data:
+                time: "07:00:00"
+            - delay: "00:00:01"
+    - variables:
+        start_str: "{{ states('input_datetime.idotmatrix_sleep_start') }}"
+        end_str: "{{ states('input_datetime.idotmatrix_sleep_end') }}"
+        now_str: "{{ now().strftime('%H:%M:%S') }}"
+        in_sleep_window: >-
+          {% if start_str in ['unknown', 'unavailable', ''] or end_str in ['unknown', 'unavailable', ''] or start_str == end_str %}
+            false
+          {% elif start_str < end_str %}
+            {{ start_str <= now_str < end_str }}
+          {% else %}
+            {{ now_str >= start_str or now_str < end_str }}
+          {% endif %}
+        sleep_enabled_lights: >-
+          {% set ns = namespace(lights=[]) %}
+          {% for sw in integration_entities('idotmatrix') | select('match', '^switch[.].*_sleep_schedule$') | select('is_state', 'on') %}
+            {% set dev_id = device_id(sw) %}
+            {% if dev_id %}
+              {% set lt = device_entities(dev_id) | select('match', '^light[.]') | first | default('') %}
+              {% if lt %}
+                {% set ns.lights = ns.lights + [lt] %}
+              {% endif %}
+            {% endif %}
+          {% endfor %}
+          {{ ns.lights }}
+        triggered_light: >-
+          {% if trigger.entity_id is defined and trigger.entity_id %}
+            {% set dev_id = device_id(trigger.entity_id) %}
+            {{ (device_entities(dev_id) | select('match', '^light[.]') | first | default('')) if dev_id else '' }}
+          {% endif %}
+    - choose:
+        - conditions:
+            - condition: template
+              value_template: "{{ trigger.id == 'sleep_switch_enabled' and in_sleep_window and triggered_light != '' }}"
+          sequence:
+            - if:
+                - condition: template
+                  value_template: "{{ is_state(triggered_light, 'on') }}"
+              then:
+                - action: light.turn_off
+                  target:
+                    entity_id: "{{ triggered_light }}"
+                  continue_on_error: true
+        - conditions:
+            - condition: template
+              value_template: "{{ trigger.id == 'sleep_start' or (trigger.id in ['ha_start', 'sleep_window_changed'] and in_sleep_window) }}"
+          sequence:
+            - repeat:
+                for_each: "{{ sleep_enabled_lights }}"
+                sequence:
+                  - if:
+                      - condition: template
+                        value_template: "{{ is_state(repeat.item, 'on') }}"
+                    then:
+                      - action: light.turn_off
+                        target:
+                          entity_id: "{{ repeat.item }}"
+                        continue_on_error: true
+        - conditions:
+            - condition: template
+              value_template: "{{ trigger.id == 'sleep_end' }}"
+          sequence:
+            - repeat:
+                for_each: "{{ sleep_enabled_lights }}"
+                sequence:
+                  - if:
+                      - condition: template
+                        value_template: "{{ is_state(repeat.item, 'off') }}"
+                    then:
+                      - action: light.turn_on
+                        target:
+                          entity_id: "{{ repeat.item }}"
+                        continue_on_error: true
+  mode: queued
+  max: 5

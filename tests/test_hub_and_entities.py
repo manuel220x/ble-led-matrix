@@ -82,6 +82,14 @@ class TestComponentConsistency(unittest.TestCase):
         self.assertIn("platform: group", snippet_txt)
         self.assertIn("light.idotmatrix_32x32", snippet_txt)
         self.assertIn("light.idotmatrix_cuarto", snippet_txt)
+        self.assertIn("idotmatrix_sleep_start", snippet_txt)
+        self.assertIn("idotmatrix_sleep_end", snippet_txt)
+        self.assertIn("idotmatrix_sleep_window", automations_txt)
+
+    def test_sleep_switch_defined(self) -> None:
+        switch_txt = (COMP_DIR / "switch.py").read_text(encoding="utf-8")
+        self.assertIn("IDotMatrixSleepScheduleSwitch", switch_txt)
+        self.assertIn("RestoreEntity", switch_txt)
 
     def test_assets_bundled(self) -> None:
         assets_dir = COMP_DIR / "assets"
