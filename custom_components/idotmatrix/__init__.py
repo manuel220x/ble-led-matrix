@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
+from pathlib import Path
+from typing import Any, Awaitable, Callable
 
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
@@ -26,6 +27,8 @@ from .const import (
     DOMAIN,
 )
 from .hub import IDotMatrixHub
+from .modes.maze import MAZE_POOL_SIZE
+from .modes.sprite_db import SpriteStore
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -35,16 +38,19 @@ PLATFORMS: list[Platform] = [
     Platform.SWITCH,
     Platform.BUTTON,
     Platform.SENSOR,
+    Platform.IMAGE,
 ]
+
+_DEVICE_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_MAC): cv.string,
+        vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
+    }
+)
 
 CONFIG_SCHEMA = vol.Schema(
     {
-        DOMAIN: vol.Schema(
-            {
-                vol.Required(CONF_MAC): cv.string,
-                vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-            }
-        )
+        DOMAIN: vol.Any(_DEVICE_SCHEMA, [_DEVICE_SCHEMA]),
     },
     extra=vol.ALLOW_EXTRA,
 )
@@ -122,6 +128,7 @@ SERVICE_SHOW_PRINTER_SCHEMA = vol.Schema(
         vol.Optional("online_entity", default=DEFAULT_PRINTER_ONLINE_ENTITY): cv.entity_id,
         vol.Optional("status_override"): cv.string,
         vol.Optional("progress_override"): vol.Coerce(float),
+        vol.Optional("skip_if_off", default=False): cv.boolean,
     }
 )
 
@@ -134,6 +141,7 @@ SERVICE_SHOW_TEMP_SCHEMA = vol.Schema(
         vol.Optional("temperature_override"): vol.Coerce(float),
         vol.Optional("outdoor_temperature_override"): vol.Coerce(float),
         vol.Optional("outdoor_condition_override"): cv.string,
+        vol.Optional("skip_if_off", default=False): cv.boolean,
     }
 )
 
@@ -148,6 +156,26 @@ SERVICE_SHOW_MAZE_SCHEMA = vol.Schema(
     {
         **_TARGET_FIELDS,
         vol.Optional("seed"): vol.All(vol.Coerce(int), vol.Range(min=0, max=5)),
+        vol.Optional("skip_if_off", default=False): cv.boolean,
+        vol.Optional("reuse_current", default=False): cv.boolean,
+    }
+)
+
+SERVICE_SHOW_SPRITE_SCHEMA = vol.Schema(
+    {
+        **_TARGET_FIELDS,
+        vol.Optional("topic"): cv.string,
+        vol.Optional("force_refresh", default=False): cv.boolean,
+        vol.Optional("skip_if_off", default=False): cv.boolean,
+        vol.Optional("reuse_current", default=False): cv.boolean,
+    }
+)
+
+SERVICE_REFRESH_SPRITE_DB_SCHEMA = vol.Schema(
+    {
+        **_TARGET_FIELDS,
+        vol.Optional("force", default=True): cv.boolean,
+        vol.Optional("topics"): vol.All(cv.ensure_list, [cv.string]),
     }
 )
 
@@ -189,13 +217,72 @@ def _resolve_hubs(hass: HomeAssistant, call: ServiceCall) -> list[IDotMatrixHub]
     return list(hubs.values())
 
 
+def _get_shared(hass: HomeAssistant) -> dict[str, Any]:
+    """Return shared cross-panel locks, sprite store, and active mirror state."""
+    shared_key = f"{DOMAIN}_shared"
+    if shared_key not in hass.data:
+        cache_dir = Path(hass.config.path(".idotmatrix_cache"))
+        hass.data[shared_key] = {
+            "ble_lock": asyncio.Lock(),
+            "sprite_store": SpriteStore(cache_dir / "sprites"),
+            "sprite_refresh_lock": asyncio.Lock(),
+            "last_sprite_record": None,
+            "last_maze_seed": None,
+            "maze_seed_index": 0,
+        }
+    return hass.data[shared_key]
+
+
+def _active_hubs(hubs: list[IDotMatrixHub], *, skip_if_off: bool) -> list[IDotMatrixHub]:
+    """Filter out panels switched off in HA when skip_if_off is enabled."""
+    if not skip_if_off:
+        return hubs
+    return [h for h in hubs if h.is_on]
+
+
+async def _run_on_hubs(
+    hubs: list[IDotMatrixHub],
+    action: Callable[[IDotMatrixHub], Awaitable[Any]],
+    *,
+    skip_if_off: bool = False,
+) -> None:
+    """Execute action sequentially across hubs with per-panel fault isolation."""
+    active = _active_hubs(hubs, skip_if_off=skip_if_off)
+    if not active:
+        return
+    # Update BLE-reachable panels first so an unplugged matrix never delays active panels
+    active = sorted(active, key=lambda h: not h.is_ble_visible())
+
+    errors: list[tuple[str, Exception]] = []
+    for hub in active:
+        try:
+            await action(hub)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Command failed on %s (%s): %s", hub.name, hub.mac, err)
+            errors.append((hub.mac, err))
+
+    if errors and len(errors) == len(active):
+        raise HomeAssistantError(
+            f"iDotMatrix command failed on all target panels ({errors[0][0]}): {errors[0][1]}"
+        ) from errors[0][1]
+
+
+def _broadcast_sprite_stats(hass: HomeAssistant, stats: dict[str, Any]) -> None:
+    """Propagate sprite DB stats across all hubs so Sensor & Sprite Deck entities stay synced."""
+    hubs: dict[str, IDotMatrixHub] = hass.data.get(DOMAIN, {})
+    for hub in hubs.values():
+        hub.sync_sprite_stats(stats)
+        hub.notify_listeners()
+
+
 def _register_services(hass: HomeAssistant) -> None:
     if hass.services.has_service(DOMAIN, "show_text"):
         return
 
     async def _handle_show_text(call: ServiceCall) -> None:
-        for hub in _resolve_hubs(hass, call):
-            await hub.async_show_text(
+        await _run_on_hubs(
+            _resolve_hubs(hass, call),
+            lambda hub: hub.async_show_text(
                 message=call.data["message"],
                 color=call.data["color"],
                 bg_color=call.data.get("bg_color"),
@@ -203,77 +290,131 @@ def _register_services(hass: HomeAssistant) -> None:
                 mode=call.data["mode"],
                 rainbow=call.data["rainbow"],
                 font_size=call.data["font_size"],
-            )
+            ),
+        )
 
     async def _handle_show_image(call: ServiceCall) -> None:
-        for hub in _resolve_hubs(hass, call):
-            await hub.async_show_image(
+        await _run_on_hubs(
+            _resolve_hubs(hass, call),
+            lambda hub: hub.async_show_image(
                 file_path=call.data.get("file_path"),
                 preset=call.data.get("preset"),
                 resize_mode=call.data["resize_mode"],
                 diy=call.data["diy"],
-            )
+            ),
+        )
 
     async def _handle_show_gif(call: ServiceCall) -> None:
-        for hub in _resolve_hubs(hass, call):
-            await hub.async_show_gif(
+        await _run_on_hubs(
+            _resolve_hubs(hass, call),
+            lambda hub: hub.async_show_gif(
                 file_path=call.data.get("file_path"),
                 preset=call.data.get("preset"),
                 resize_mode=call.data["resize_mode"],
-            )
+            ),
+        )
 
     async def _handle_show_clock(call: ServiceCall) -> None:
-        for hub in _resolve_hubs(hass, call):
-            await hub.async_show_clock(
+        await _run_on_hubs(
+            _resolve_hubs(hass, call),
+            lambda hub: hub.async_show_clock(
                 style=call.data["style"],
                 color=call.data["color"],
                 show_date=call.data["show_date"],
                 hour24=call.data["hour24"],
-            )
+            ),
+        )
 
     async def _handle_show_effect(call: ServiceCall) -> None:
-        for hub in _resolve_hubs(hass, call):
-            await hub.async_show_effect(
+        await _run_on_hubs(
+            _resolve_hubs(hass, call),
+            lambda hub: hub.async_show_effect(
                 style=call.data["style"],
                 colors=call.data.get("colors"),
-            )
+            ),
+        )
 
     async def _handle_set_pixel(call: ServiceCall) -> None:
-        for hub in _resolve_hubs(hass, call):
-            await hub.async_set_pixel(
+        await _run_on_hubs(
+            _resolve_hubs(hass, call),
+            lambda hub: hub.async_set_pixel(
                 x=call.data["x"],
                 y=call.data["y"],
                 color=call.data["color"],
-            )
+            ),
+        )
 
     async def _handle_show_printer_status(call: ServiceCall) -> None:
-        for hub in _resolve_hubs(hass, call):
-            await hub.async_show_printer_status(
+        await _run_on_hubs(
+            _resolve_hubs(hass, call),
+            lambda hub: hub.async_show_printer_status(
                 status_entity=call.data["status_entity"],
                 progress_entity=call.data["progress_entity"],
                 online_entity=call.data["online_entity"],
                 status_override=call.data.get("status_override"),
                 progress_override=call.data.get("progress_override"),
-            )
+            ),
+            skip_if_off=call.data["skip_if_off"],
+        )
 
     async def _handle_show_temperature(call: ServiceCall) -> None:
-        for hub in _resolve_hubs(hass, call):
-            await hub.async_show_temperature(
+        await _run_on_hubs(
+            _resolve_hubs(hass, call),
+            lambda hub: hub.async_show_temperature(
                 temperature_entity=call.data["temperature_entity"],
                 outdoor_entity=call.data.get("outdoor_entity") or None,
                 unit=call.data["unit"].upper(),
                 temperature_override=call.data.get("temperature_override"),
                 outdoor_temperature_override=call.data.get("outdoor_temperature_override"),
                 outdoor_condition_override=call.data.get("outdoor_condition_override"),
-            )
+            ),
+            skip_if_off=call.data["skip_if_off"],
+        )
 
     async def _handle_reset_device(call: ServiceCall) -> None:
-        for hub in _resolve_hubs(hass, call):
-            await hub.async_reset_device(clear_storage=call.data["clear_storage"])
+        await _run_on_hubs(
+            _resolve_hubs(hass, call),
+            lambda hub: hub.async_reset_device(clear_storage=call.data["clear_storage"]),
+        )
 
     async def _handle_show_maze(call: ServiceCall) -> None:
-        for hub in _resolve_hubs(hass, call):
-            await hub.async_show_maze(seed=call.data.get("seed"))
+        active = _active_hubs(_resolve_hubs(hass, call), skip_if_off=call.data["skip_if_off"])
+        if not active:
+            return
+        shared = _get_shared(hass)
+        if call.data["reuse_current"] and shared["last_maze_seed"] is not None:
+            chosen_seed = int(shared["last_maze_seed"]) % MAZE_POOL_SIZE
+        elif call.data.get("seed") is not None:
+            chosen_seed = int(call.data["seed"]) % MAZE_POOL_SIZE
+        else:
+            chosen_seed = int(shared["maze_seed_index"]) % MAZE_POOL_SIZE
+            shared["maze_seed_index"] = (chosen_seed + 1) % MAZE_POOL_SIZE
+        shared["last_maze_seed"] = chosen_seed
+        await _run_on_hubs(active, lambda hub: hub.async_show_maze(seed=chosen_seed))
+
+    async def _handle_show_sprite(call: ServiceCall) -> None:
+        active = _active_hubs(_resolve_hubs(hass, call), skip_if_off=call.data["skip_if_off"])
+        if not active:
+            return
+        shared = _get_shared(hass)
+        reuse = shared.get("last_sprite_record") if call.data["reuse_current"] else None
+        record, img = await active[0].async_prepare_sprite(
+            topic=call.data.get("topic"),
+            force_refresh=call.data["force_refresh"],
+            reuse_record=reuse,
+        )
+        shared["last_sprite_record"] = record
+        await _run_on_hubs(active, lambda hub: hub.async_display_sprite_record(record, img))
+        latest_stats = await asyncio.to_thread(shared["sprite_store"].get_stats)
+        _broadcast_sprite_stats(hass, latest_stats)
+
+    async def _handle_refresh_sprite_db(call: ServiceCall) -> None:
+        hubs = _resolve_hubs(hass, call)
+        stats = await hubs[0].async_refresh_sprite_db(
+            force=call.data["force"],
+            topics=call.data.get("topics"),
+        )
+        _broadcast_sprite_stats(hass, stats)
 
     hass.services.async_register(DOMAIN, "show_text", _handle_show_text, schema=SERVICE_SHOW_TEXT_SCHEMA)
     hass.services.async_register(DOMAIN, "show_image", _handle_show_image, schema=SERVICE_SHOW_IMAGE_SCHEMA)
@@ -289,32 +430,48 @@ def _register_services(hass: HomeAssistant) -> None:
     )
     hass.services.async_register(DOMAIN, "reset_device", _handle_reset_device, schema=SERVICE_RESET_SCHEMA)
     hass.services.async_register(DOMAIN, "show_maze", _handle_show_maze, schema=SERVICE_SHOW_MAZE_SCHEMA)
+    hass.services.async_register(DOMAIN, "show_sprite", _handle_show_sprite, schema=SERVICE_SHOW_SPRITE_SCHEMA)
+    hass.services.async_register(
+        DOMAIN, "refresh_sprite_db", _handle_refresh_sprite_db, schema=SERVICE_REFRESH_SPRITE_DB_SCHEMA
+    )
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Set up the iDotMatrix component and import YAML configuration if present."""
+    """Set up the iDotMatrix component and import single or multi-panel YAML config."""
     hass.data.setdefault(DOMAIN, {})
+    _get_shared(hass)
     _register_services(hass)
 
-    if DOMAIN in config:
-        hass.async_create_task(
-            hass.config_entries.flow.async_init(
-                DOMAIN,
-                context={"source": SOURCE_IMPORT},
-                data=dict(config[DOMAIN]),
+    raw_cfg = config.get(DOMAIN)
+    if raw_cfg is not None:
+        entries = raw_cfg if isinstance(raw_cfg, list) else [raw_cfg]
+        for item in entries:
+            hass.async_create_task(
+                hass.config_entries.flow.async_init(
+                    DOMAIN,
+                    context={"source": SOURCE_IMPORT},
+                    data=dict(item),
+                )
             )
-        )
     return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up an iDotMatrix config entry."""
     hass.data.setdefault(DOMAIN, {})
+    shared = _get_shared(hass)
     _register_services(hass)
 
     mac = str(entry.data[CONF_MAC])
     name = str(entry.data.get(CONF_NAME, DEFAULT_NAME))
-    hub = IDotMatrixHub(hass=hass, mac_address=mac, name=name)
+    hub = IDotMatrixHub(
+        hass=hass,
+        mac_address=mac,
+        name=name,
+        shared_ble_lock=shared["ble_lock"],
+        sprite_store=shared["sprite_store"],
+        sprite_refresh_lock=shared["sprite_refresh_lock"],
+    )
     hub.async_start()
 
     entry.runtime_data = hub
@@ -338,6 +495,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     dev_reg.async_update_device(device.id, sw_version=hub.firmware_version)
         except Exception as err:  # noqa: BLE001
             _LOGGER.info("Initial iDotMatrix sync skipped (%s): %s", hub.mac, err)
+        try:
+            await hub.async_schedule_sprite_db_check()
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Sprite DB startup check skipped (%s): %s", hub.mac, err)
 
     entry.async_create_background_task(hass, _initial_sync(), f"idotmatrix_sync_{hub.mac}")
     return True

@@ -1,7 +1,20 @@
-# Add to Home Assistant configuration.yaml (store your MAC in secrets.yaml, never in git)
+# Add to Home Assistant configuration.yaml (store your MACs in secrets.yaml, never in git)
 idotmatrix:
-  mac_address: !secret idotmatrix_mac
-  name: "iDotMatrix 32x32"
+  - mac_address: !secret idotmatrix_mac
+    name: "iDotMatrix 32x32"
+  - mac_address: !secret idotmatrix_mac_cuarto
+    name: "iDotMatrix Cuarto"
+  # Add Oficina later by storing idotmatrix_mac_oficina in secrets.yaml and uncommenting:
+  # - mac_address: !secret idotmatrix_mac_oficina
+  #   name: "iDotMatrix Oficina"
+
+light:
+  - platform: group
+    name: "All iDotMatrix Panels"
+    unique_id: idotmatrix_all_matrices
+    entities:
+      - light.idotmatrix_32x32
+      - light.idotmatrix_cuarto
 
 input_select:
   idotmatrix_active_screen:
@@ -9,5 +22,32 @@ input_select:
     options:
       - printer
       - temperature
-      - maze
+      - slot3
     icon: mdi:led-strip-variant
+
+  idotmatrix_slot3_mode:
+    name: "3rd Slot Mode"
+    options:
+      - sprite
+      - maze
+    icon: mdi:star-four-points
+
+  idotmatrix_sprite_topic:
+    name: "Sprite Topic Filter"
+    options:
+      - all
+      - minecraft
+      - mindustry
+      - mario
+      - cute_animals
+      - memes
+      - 3ds_gaming
+      - pop_culture
+      - math
+      - space
+      - fun
+      - retro_arcade
+      - maker_3d
+      - food_drinks
+      - fantasy_rpg
+    icon: mdi:tag-multiple-outline

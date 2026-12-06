@@ -16,6 +16,7 @@ from homeassistant.components import bluetooth
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 from idotmatrix.client import IDotMatrixClient
 from idotmatrix.connection_manager import ConnectionListener, UploadError
@@ -51,6 +52,8 @@ from .modes.maze import (
     MAZE_POOL_SIZE,
     get_or_compile_maze_gif,
 )
+from .modes.sprite_art import SPRITE_TOPICS, render_live_preview_png
+from .modes.sprite_db import SpriteRecord, SpriteStore
 
 _LOGGER = logging.getLogger(__name__)
 _T = TypeVar("_T")
@@ -114,12 +117,22 @@ def parse_color(value: Any, default: tuple[int, int, int] = (0, 255, 200)) -> tu
 class IDotMatrixHub:
     """Thread-safe async controller for a single 32x32 iDotMatrix LED matrix."""
 
-    def __init__(self, hass: HomeAssistant, mac_address: str, name: str) -> None:
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        mac_address: str,
+        name: str,
+        *,
+        shared_ble_lock: asyncio.Lock | None = None,
+        sprite_store: SpriteStore | None = None,
+        sprite_refresh_lock: asyncio.Lock | None = None,
+    ) -> None:
         self.hass = hass
         self.mac = dr.format_mac(mac_address).upper()
         self.name = name
 
         self._cmd_lock = asyncio.Lock()
+        self._ble_lock = shared_ble_lock or asyncio.Lock()
         self._listeners: list[Callable[[], None]] = []
         self._idle_handle: asyncio.TimerHandle | None = None
         self._unsub_bt: CALLBACK_TYPE | None = None
@@ -128,6 +141,9 @@ class IDotMatrixHub:
         self._last_frame_digest: str | None = None
         self._maze_seed_index: int = 0
         self._cache_dir = Path(hass.config.path(".idotmatrix_cache"))
+        self._sprite_store = sprite_store or SpriteStore(self._cache_dir / "sprites")
+        self._sprite_refresh_lock = sprite_refresh_lock or asyncio.Lock()
+        self._sprite_bg_task: asyncio.Task[Any] | None = None
         self._shutting_down = False
 
         # Tracked entity state
@@ -141,6 +157,15 @@ class IDotMatrixHub:
         self.firmware_version: str | None = None
         self.last_error: str | None = None
         self.last_updated: str | None = None
+        self.last_sprite_title: str | None = None
+        self.last_sprite_topic: str | None = None
+        self.last_sprite_source: str | None = None
+        self.sprite_db_count: int = 0
+        self.sprite_db_remaining: int = 0
+        self.sprite_db_updated: str | None = None
+        self.sprite_db_updated_dt: datetime | None = None
+        self.last_preview_png: bytes | None = None
+        self.last_preview_updated: datetime | None = None
 
         ble_device = bluetooth.async_ble_device_from_address(hass, self.mac, connectable=True)
         self._client = IDotMatrixClient(
@@ -168,25 +193,39 @@ class IDotMatrixHub:
             connector=self._async_bleak_connector,
         )
 
+    def is_ble_visible(self) -> bool:
+        """Return True if this panel is connected or currently advertising in HA Bluetooth."""
+        return self._is_connected or bluetooth.async_address_present(
+            self.hass,
+            self.mac,
+            connectable=True,
+        )
+
     async def _async_bleak_connector(
         self,
         address_or_device: str | BLEDevice,
         disconnect_cb: Callable[[Any], None],
     ) -> BleakClientWithServiceCache:
         """Connect via Home Assistant's Bluetooth stack & bleak-retry-connector."""
+        if not bluetooth.async_address_present(self.hass, self.mac, connectable=True):
+            for _ in range(4):
+                await asyncio.sleep(0.5)
+                if bluetooth.async_address_present(self.hass, self.mac, connectable=True):
+                    break
+
+        if not bluetooth.async_address_present(self.hass, self.mac, connectable=True):
+            raise BleakError(
+                f"iDotMatrix device {self.mac} is currently not advertising / out of BLE range"
+            )
+
         ble_dev = bluetooth.async_ble_device_from_address(self.hass, self.mac, connectable=True)
         if ble_dev is None and isinstance(address_or_device, BLEDevice):
             ble_dev = address_or_device
 
         if ble_dev is None:
-            for _ in range(12):
-                await asyncio.sleep(0.5)
-                ble_dev = bluetooth.async_ble_device_from_address(self.hass, self.mac, connectable=True)
-                if ble_dev is not None:
-                    break
-
-        if ble_dev is None:
-            raise BleakError(f"iDotMatrix device {self.mac} is not visible in Home Assistant Bluetooth")
+            raise BleakError(
+                f"iDotMatrix device {self.mac} is currently not visible in Home Assistant Bluetooth"
+            )
 
         return await establish_connection(
             BleakClientWithServiceCache,
@@ -260,30 +299,34 @@ class IDotMatrixHub:
             return
         async with self._cmd_lock:
             if self._is_connected:
-                try:
-                    await self._client.disconnect()
-                except Exception as err:  # noqa: BLE001
-                    _LOGGER.debug("Idle disconnect warning for %s: %s", self.mac, err)
-                finally:
-                    self._is_connected = False
-                    self._in_diy_mode = False
+                async with self._ble_lock:
+                    try:
+                        await self._client.disconnect()
+                    except Exception as err:  # noqa: BLE001
+                        _LOGGER.debug("Idle disconnect warning for %s: %s", self.mac, err)
+                    finally:
+                        self._is_connected = False
+                        self._in_diy_mode = False
 
     async def async_shutdown(self) -> None:
         """Cleanly disconnect and release Bluetooth callbacks."""
         self._shutting_down = True
         self._cancel_idle_timer()
+        if self._sprite_bg_task is not None and not self._sprite_bg_task.done():
+            self._sprite_bg_task.cancel()
         if self._unsub_bt is not None:
             self._unsub_bt()
             self._unsub_bt = None
         async with self._cmd_lock:
             if self._is_connected:
-                try:
-                    await self._client.disconnect()
-                except Exception as err:  # noqa: BLE001
-                    _LOGGER.debug("Shutdown disconnect warning for %s: %s", self.mac, err)
-                finally:
-                    self._is_connected = False
-                    self._in_diy_mode = False
+                async with self._ble_lock:
+                    try:
+                        await self._client.disconnect()
+                    except Exception as err:  # noqa: BLE001
+                        _LOGGER.debug("Shutdown disconnect warning for %s: %s", self.mac, err)
+                    finally:
+                        self._is_connected = False
+                        self._in_diy_mode = False
 
     def _refresh_ble_device(self) -> None:
         ble_dev = bluetooth.async_ble_device_from_address(self.hass, self.mac, connectable=True)
@@ -318,55 +361,66 @@ class IDotMatrixHub:
             await asyncio.sleep(0.5)
 
     async def _run_command(self, action: Callable[[IDotMatrixClient], Awaitable[_T]]) -> _T:
-        """Serialize BLE operations, recover from upload/BLE errors, and schedule idle release."""
+        """Serialize BLE operations across this hub & shared radio, recovering cleanly on error."""
         async with self._cmd_lock:
             self._cancel_idle_timer()
             last_exc: Exception | None = None
-            for attempt in range(2):
-                try:
-                    await self._ensure_connected()
-                    result = await action(self._client)
-                    self.last_error = None
-                    self.last_updated = dt_util.now().isoformat(timespec="seconds")
-                    self._schedule_idle_disconnect()
-                    self._notify_listeners()
-                    return result
-                except UploadError as err:
-                    last_exc = err
-                    self._last_frame_digest = None
-                    self._in_diy_mode = False
-                    _LOGGER.warning(
-                        "Upload rejected by %s on attempt %d: %s",
-                        self.mac,
-                        attempt + 1,
-                        err,
-                    )
-                    if attempt == 0:
-                        await self._recover_from_upload_error()
-                        continue
-                except (
-                    BleakError,
-                    TimeoutError,
-                    OSError,
-                    EOFError,
-                    AssertionError,
-                    RuntimeError,
-                ) as err:
-                    last_exc = err
-                    _LOGGER.warning(
-                        "BLE command attempt %d failed for %s: %s",
-                        attempt + 1,
-                        self.mac,
-                        err,
-                    )
-                    self._is_connected = False
-                    self._in_diy_mode = False
+            async with self._ble_lock:
+                for attempt in range(2):
                     try:
-                        await self._client.disconnect()
-                    except Exception:  # noqa: BLE001
-                        pass
-                    if attempt == 0:
-                        await asyncio.sleep(0.5)
+                        await self._ensure_connected()
+                        result = await action(self._client)
+                        self.last_error = None
+                        self.last_updated = dt_util.now().isoformat(timespec="seconds")
+                        self._schedule_idle_disconnect()
+                        self._notify_listeners()
+                        return result
+                    except UploadError as err:
+                        last_exc = err
+                        self._last_frame_digest = None
+                        self._in_diy_mode = False
+                        _LOGGER.warning(
+                            "Upload rejected by %s on attempt %d: %s",
+                            self.mac,
+                            attempt + 1,
+                            err,
+                        )
+                        if attempt == 0:
+                            await self._recover_from_upload_error()
+                            continue
+                    except (
+                        BleakError,
+                        TimeoutError,
+                        OSError,
+                        EOFError,
+                        AssertionError,
+                        RuntimeError,
+                    ) as err:
+                        last_exc = err
+                        _LOGGER.warning(
+                            "BLE command attempt %d failed for %s: %s",
+                            attempt + 1,
+                            self.mac,
+                            err,
+                        )
+                        self._is_connected = False
+                        self._in_diy_mode = False
+                        try:
+                            await self._client.disconnect()
+                        except Exception:  # noqa: BLE001
+                            pass
+                        err_l = str(err).lower()
+                        if any(
+                            tok in err_l
+                            for tok in (
+                                "not advertising",
+                                "not visible",
+                                "no scanner currently has it",
+                            )
+                        ):
+                            break
+                        if attempt == 0:
+                            await asyncio.sleep(0.5)
 
             self.last_error = str(last_exc)
             self._notify_listeners()
@@ -571,6 +625,14 @@ class IDotMatrixHub:
 
         await self._run_command(_action)
 
+    def _update_live_preview(self, img_32x32: Image.Image) -> None:
+        self.last_preview_png = render_live_preview_png(img_32x32)
+        self.last_preview_updated = dt_util.utcnow()
+
+    def notify_listeners(self) -> None:
+        """Notify all attached Home Assistant entities of state changes."""
+        self._notify_listeners()
+
     async def async_show_pil_image(
         self,
         img: Image.Image,
@@ -588,8 +650,14 @@ class IDotMatrixHub:
             and self.last_error is None
             and self._last_frame_digest == digest
         ):
+            changed = False
+            if self.last_preview_png is None:
+                self._update_live_preview(rgb_img)
+                changed = True
             if screen_label is not None and self.active_screen != screen_label:
                 self.active_screen = screen_label
+                changed = True
+            if changed:
                 self._notify_listeners()
             return
 
@@ -607,6 +675,7 @@ class IDotMatrixHub:
             self._last_frame_digest = digest
             if screen_label is not None:
                 self.active_screen = screen_label
+            self._update_live_preview(rgb_img)
 
         await self._run_command(_action)
 
@@ -794,6 +863,13 @@ class IDotMatrixHub:
             chosen_seed,
         )
 
+        def _extract_maze_preview(path: Path) -> Image.Image:
+            with Image.open(path) as im:
+                im.seek(max(0, getattr(im, "n_frames", 1) - 1))
+                return im.convert("RGB").copy()
+
+        preview_img = await asyncio.to_thread(_extract_maze_preview, gif_path)
+
         async def _action(client: IDotMatrixClient) -> None:
             await client.gif.upload_gif_file(
                 gif_path,
@@ -809,8 +885,156 @@ class IDotMatrixHub:
             self.active_screen = "Maze Solver"
             self._in_diy_mode = False
             self._last_frame_digest = None
+            self._update_live_preview(preview_img)
 
         await self._run_command(_action)
+
+    def sync_sprite_stats(self, stats: dict[str, Any]) -> None:
+        """Update cached sprite database counts & timestamp from a stats dict."""
+        self.sprite_db_count = int(stats.get("count", 0))
+        self.sprite_db_remaining = int(stats.get("remaining", 0))
+        refreshed_iso = stats.get("refreshed_iso")
+        self.sprite_db_updated = str(refreshed_iso) if refreshed_iso else None
+        if refreshed_iso:
+            try:
+                self.sprite_db_updated_dt = datetime.fromisoformat(str(refreshed_iso))
+            except ValueError:
+                self.sprite_db_updated_dt = None
+        else:
+            self.sprite_db_updated_dt = None
+
+    def _broadcast_stats_all_hubs(self, stats: dict[str, Any]) -> None:
+        hubs = self.hass.data.get("idotmatrix", {})
+        if isinstance(hubs, dict) and hubs:
+            for hub in hubs.values():
+                if hasattr(hub, "sync_sprite_stats"):
+                    hub.sync_sprite_stats(stats)
+                    hub.notify_listeners()
+        else:
+            self.sync_sprite_stats(stats)
+            self._notify_listeners()
+
+    async def async_refresh_sprite_db(
+        self,
+        force: bool = True,
+        topics: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Rebuild or refresh the 24-hour rotating sprite database."""
+        async with self._sprite_refresh_lock:
+            session = async_get_clientsession(self.hass)
+            stats = await self._sprite_store.async_refresh_db(
+                session=session,
+                force=force,
+                topics=topics,
+            )
+            self._broadcast_stats_all_hubs(stats)
+            return stats
+
+    async def async_schedule_sprite_db_check(self, force: bool = False) -> None:
+        """Schedule a non-blocking background DB refresh if stale or offline-seeded."""
+        if self._shutting_down:
+            return
+        stats = await asyncio.to_thread(self._sprite_store.get_stats)
+        self.sync_sprite_stats(stats)
+        await asyncio.to_thread(self._sprite_store.ensure_contact_sheet)
+        self._notify_listeners()
+        if self._sprite_bg_task is not None and not self._sprite_bg_task.done():
+            return
+        needs_refresh = force or await asyncio.to_thread(self._sprite_store.is_db_stale)
+        if not needs_refresh:
+            return
+
+        async def _bg() -> None:
+            try:
+                await self.async_refresh_sprite_db(force=force)
+            except asyncio.CancelledError:
+                raise
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Background sprite DB refresh failed: %s", err)
+
+        self._sprite_bg_task = self.hass.async_create_background_task(
+            _bg(),
+            f"idotmatrix_sprite_refresh_{self.mac}",
+        )
+
+    async def async_prepare_sprite(
+        self,
+        topic: str | None = None,
+        force_refresh: bool = False,
+        reuse_record: SpriteRecord | None = None,
+    ) -> tuple[SpriteRecord, Image.Image]:
+        """Prepare/pick 1 32x32 sprite record and RGB image for display or mirroring."""
+        raw_topic = (topic or "").strip().lower()
+        chosen_topic = None if (not raw_topic or raw_topic == "all") else raw_topic
+        if chosen_topic is not None and chosen_topic not in SPRITE_TOPICS:
+            raise HomeAssistantError(
+                f"Unknown sprite topic {chosen_topic!r}; expected one of: all, {', '.join(SPRITE_TOPICS)}"
+            )
+
+        if force_refresh:
+            await self.async_refresh_sprite_db(force=True)
+
+        record: SpriteRecord | None = None
+        if (
+            reuse_record is not None
+            and Path(reuse_record.image_path).is_file()
+            and (chosen_topic is None or reuse_record.topic == chosen_topic)
+        ):
+            record = reuse_record
+        else:
+            stats = await asyncio.to_thread(self._sprite_store.get_stats)
+            if int(stats.get("count", 0)) == 0:
+                stats = await asyncio.to_thread(self._sprite_store.seed_offline_deck)
+                self._broadcast_stats_all_hubs(stats)
+                await self.async_schedule_sprite_db_check(force=False)
+            elif await asyncio.to_thread(self._sprite_store.is_db_stale):
+                await self.async_schedule_sprite_db_check(force=False)
+
+            record = await asyncio.to_thread(
+                self._sprite_store.pick_next_sprite,
+                chosen_topic,
+                self.last_sprite_topic,
+            )
+            if record is None or not Path(record.image_path).is_file():
+                await asyncio.to_thread(self._sprite_store.seed_offline_deck)
+                record = await asyncio.to_thread(
+                    self._sprite_store.pick_next_sprite,
+                    chosen_topic,
+                    self.last_sprite_topic,
+                )
+
+        if record is None or not Path(record.image_path).is_file():
+            raise HomeAssistantError("No sprite image available in 24h sprite database")
+
+        def _load_rgb(path_str: str) -> Image.Image:
+            with Image.open(path_str) as im:
+                return im.convert("RGB").copy()
+
+        img = await asyncio.to_thread(_load_rgb, record.image_path)
+        return record, img
+
+    async def async_display_sprite_record(self, record: SpriteRecord, img: Image.Image) -> None:
+        """Upload a prepared sprite image to this panel and update sprite metadata."""
+        await self.async_show_pil_image(
+            img,
+            mode_label="sprite",
+            screen_label="Random Sprite",
+        )
+        self.last_sprite_title = record.title
+        self.last_sprite_topic = record.topic
+        self.last_sprite_source = record.source
+        latest_stats = await asyncio.to_thread(self._sprite_store.get_stats)
+        self.sync_sprite_stats(latest_stats)
+        self._notify_listeners()
+
+    async def async_show_sprite(
+        self,
+        topic: str | None = None,
+        force_refresh: bool = False,
+    ) -> None:
+        """Pick 1 unshown 32x32 sprite from the 24h SQLite DB and display it once."""
+        record, img = await self.async_prepare_sprite(topic=topic, force_refresh=force_refresh)
+        await self.async_display_sprite_record(record, img)
 
     async def async_select_screen(self, option: str) -> None:
         """Switch the matrix to one of the predefined dashboard screens."""
@@ -818,6 +1042,8 @@ class IDotMatrixHub:
             await self.async_show_printer_status()
         elif option == "Room Temperature":
             await self.async_show_temperature()
+        elif option == "Random Sprite":
+            await self.async_show_sprite()
         elif option == "Maze Solver":
             await self.async_show_maze()
         elif option == "Clock":

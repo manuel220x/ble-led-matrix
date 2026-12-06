@@ -154,21 +154,25 @@ Because the Home Assistant Docker container only mounts `/config`, deploy by cop
 
 Store your panel's BLE MAC address in Home Assistant's `secrets.yaml` (never in git), add the YAML import block or use the Home Assistant UI Bluetooth auto-discovery flow, and copy the example dashboard/automations from [`homeassistant_examples/`](./homeassistant_examples):
 
-* [`homeassistant_examples/configuration.yaml.snippet`](./homeassistant_examples/configuration.yaml.snippet) — `idotmatrix:` config entry import + `input_select.idotmatrix_active_screen`
-* [`homeassistant_examples/automations.yaml`](./homeassistant_examples/automations.yaml) — 5-minute rotating 3-screen dashboard (`printer` → `temperature` → `maze`, with live sensor updates)
-* [`homeassistant_examples/lovelace_matrix.yaml`](./homeassistant_examples/lovelace_matrix.yaml) — Lovelace dashboard view
+* [`homeassistant_examples/configuration.yaml.snippet`](./homeassistant_examples/configuration.yaml.snippet) — Multi-panel `idotmatrix:` YAML list (`Sala`, `Cuarto`, expandable for `Oficina`), `light.all_idotmatrix_panels` group, and dashboard `input_select`s
+* [`homeassistant_examples/automations.yaml`](./homeassistant_examples/automations.yaml) — 5-minute rotating 3-screen mirror dashboard (`printer` → `temperature` → `slot3`) + daily 24h `sprites.db` refresh automation
+* [`homeassistant_examples/lovelace_matrix.yaml`](./homeassistant_examples/lovelace_matrix.yaml) — Lovelace dashboard view with Live Matrix Preview, 120-sprite Deck Contact Sheet, master group control, and per-room cards
 
 ### Exposed Entities & Services
 
-* **Entities:**
-  * `light.idotmatrix_32x32` — Power ON/OFF, brightness (5–100%), solid RGB color, and built-in clock/effect presets
-  * `select.idotmatrix_32x32_screen` — Quick switch (`Printer Status`, `Room Temperature`, `Maze Solver`, `Clock`, `Home Assistant`)
-  * `switch.idotmatrix_32x32_flip_180` — Rotate screen 180°
-  * `button.idotmatrix_32x32_sync_time`, `button.idotmatrix_32x32_freeze_toggle`, and `button.idotmatrix_32x32_reset_clear_storage` — Sync RTC/firmware info, freeze/pause, & reset/clear device storage
-  * `sensor.idotmatrix_32x32_mode` — Current display mode, active screen, firmware version, and diagnostics
+* **Entities (per configured panel):**
+  * `light.<panel>` — Power ON/OFF, brightness (5–100%), solid RGB color, and built-in clock/effect presets (plus `light.all_idotmatrix_panels` master group)
+  * `image.<panel>_live_preview` — Crisp 256×256 nearest-neighbor upscaled PNG preview of the current 32×32 frame
+  * `image.<panel>_sprite_deck` — Labeled visual contact sheet PNG of all ~120 sprites in today's 24h deck
+  * `select.<panel>_screen` — Quick switch (`Printer Status`, `Room Temperature`, `Random Sprite`, `Maze Solver`, `Clock`, `Home Assistant`)
+  * `switch.<panel>_flip_180` — Rotate screen 180°
+  * `button.<panel>_next_sprite`, `button.<panel>_refresh_sprite_db`, `button.<panel>_sync_time`, `button.<panel>_freeze_toggle`, and `button.<panel>_reset_clear_storage`
+  * `sensor.<panel>_mode` — Current display mode, active screen, sprite metadata/deck count, firmware version, and diagnostics
 * **Services (`idotmatrix.*`):**
   * `idotmatrix.show_printer_status` — Renders a 32x32 Bambu Lab printer status & completion percentage bar (`running`, `pause`, `prepare`, `finish`, `idle`, `failed`, `offline`)
   * `idotmatrix.show_temperature` — Renders a 32x32 dual indoor (`sensor.plant_temperature`) and outdoor (`weather.home` temperature + weather icon) screen (or indoor-only thermometer view when `outdoor_entity` is empty)
+  * `idotmatrix.show_sprite` — Picks 1 unshown 32x32 sprite from today's 24h SQLite deck across 14 topics (`minecraft`, `mindustry`, `mario`, `cute_animals`, `memes`, `3ds_gaming`, `pop_culture`, `math`, `space`, `fun`, `retro_arcade`, `maker_3d`, `food_drinks`, `fantasy_rpg`)
+  * `idotmatrix.refresh_sprite_db` — Pulls fresh sprites from online catalogs + daily procedural art into `sprites.db` and prunes old cycle PNGs
   * `idotmatrix.show_maze` — Modular pre-compiled GIF generator (`modes/maze.py`, 6-seed bounded pool, ≤ 96 frames, ≤ 28 KB) animating maze carving, BFS wave exploration, and shortest-path solving
   * `idotmatrix.show_text`, `idotmatrix.show_image`, `idotmatrix.show_gif`, `idotmatrix.show_clock`, `idotmatrix.show_effect`, `idotmatrix.set_pixel`, `idotmatrix.reset_device`
 

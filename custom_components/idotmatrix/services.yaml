@@ -267,6 +267,12 @@ show_printer_status:
         number:
           min: 0
           max: 100
+    skip_if_off:
+      name: Skip If Panel Off
+      description: Do not wake panels that are currently switched off in Home Assistant.
+      default: false
+      selector:
+        boolean:
 
 show_temperature:
   name: Show Room & Outdoor Temperature Screen
@@ -328,6 +334,12 @@ show_temperature:
             - lightning-rainy
             - snowy
             - fog
+    skip_if_off:
+      name: Skip If Panel Off
+      description: Do not wake panels that are currently switched off in Home Assistant.
+      default: false
+      selector:
+        boolean:
 
 reset_device:
   name: Reset & Clear Storage
@@ -361,3 +373,79 @@ show_maze:
           min: 0
           max: 5
           mode: box
+    skip_if_off:
+      name: Skip If Panel Off
+      default: false
+      selector:
+        boolean:
+    reuse_current:
+      name: Reuse Last Active Seed
+      description: Push the current mirrored maze seed without advancing to a new seed.
+      default: false
+      selector:
+        boolean:
+
+show_sprite:
+  name: Show Random 32x32 Sprite
+  description: Display 1 unshown 32x32 sprite from today's 24-hour rotating sprite database.
+  fields:
+    entity_id:
+      name: Matrix Entity
+      selector:
+        entity:
+          integration: idotmatrix
+    topic:
+      name: Topic Filter
+      description: Optional topic filter (defaults to any topic from the 14-topic pool).
+      default: all
+      selector:
+        select:
+          options:
+            - all
+            - minecraft
+            - mindustry
+            - mario
+            - cute_animals
+            - memes
+            - 3ds_gaming
+            - pop_culture
+            - math
+            - space
+            - fun
+            - retro_arcade
+            - maker_3d
+            - food_drinks
+            - fantasy_rpg
+    force_refresh:
+      name: Refresh DB Before Picking
+      description: Force rebuilding today's 24-hour sprite database before choosing the sprite.
+      default: false
+      selector:
+        boolean:
+    skip_if_off:
+      name: Skip If Panel Off
+      default: false
+      selector:
+        boolean:
+    reuse_current:
+      name: Reuse Current Mirrored Sprite
+      description: Sync the currently active mirrored sprite without consuming another sprite from the deck.
+      default: false
+      selector:
+        boolean:
+
+refresh_sprite_db:
+  name: Refresh 24h Sprite Database
+  description: Pull fresh sprites from online catalogs, regenerate daily procedural art, and prune old cached PNGs.
+  fields:
+    entity_id:
+      name: Matrix Entity
+      selector:
+        entity:
+          integration: idotmatrix
+    force:
+      name: Force Refresh Now
+      description: Rebuild even if the current sprite database is under 24 hours old.
+      default: true
+      selector:
+        boolean:

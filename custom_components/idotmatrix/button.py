@@ -25,6 +25,8 @@ async def async_setup_entry(
             IDotMatrixSyncButton(hub),
             IDotMatrixFreezeButton(hub),
             IDotMatrixResetButton(hub),
+            IDotMatrixNextSpriteButton(hub),
+            IDotMatrixRefreshSpriteDbButton(hub),
         ]
     )
 
@@ -74,3 +76,23 @@ class IDotMatrixResetButton(_BaseIDotMatrixButton):
 
     async def async_press(self) -> None:
         await self._hub.async_reset_device(clear_storage=True)
+
+
+class IDotMatrixNextSpriteButton(_BaseIDotMatrixButton):
+    """Cycles immediately to another random 32x32 sprite from today's 24h deck."""
+
+    def __init__(self, hub: IDotMatrixHub) -> None:
+        super().__init__(hub, "next_sprite", "Next Sprite", "mdi:image-refresh-outline")
+
+    async def async_press(self) -> None:
+        await self._hub.async_show_sprite()
+
+
+class IDotMatrixRefreshSpriteDbButton(_BaseIDotMatrixButton):
+    """Forces a fresh 24h pull from online sprite sources and clears old cache PNGs."""
+
+    def __init__(self, hub: IDotMatrixHub) -> None:
+        super().__init__(hub, "refresh_sprite_db", "Refresh Sprite DB", "mdi:database-refresh-outline")
+
+    async def async_press(self) -> None:
+        await self._hub.async_refresh_sprite_db(force=True)

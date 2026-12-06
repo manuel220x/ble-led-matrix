@@ -42,6 +42,7 @@ class TestComponentConsistency(unittest.TestCase):
         self.assertLessEqual(len(const.DEFAULT_EFFECT_COLORS), 7)
         self.assertIn("Printer Status", const.SCREEN_OPTIONS)
         self.assertIn("Room Temperature", const.SCREEN_OPTIONS)
+        self.assertIn("Random Sprite", const.SCREEN_OPTIONS)
         self.assertIn("Maze Solver", const.SCREEN_OPTIONS)
 
     def test_services_yaml_and_translations(self) -> None:
@@ -58,6 +59,8 @@ class TestComponentConsistency(unittest.TestCase):
             "show_temperature",
             "reset_device",
             "show_maze",
+            "show_sprite",
+            "refresh_sprite_db",
         }
         self.assertEqual(top_keys, expected_services)
 
@@ -74,6 +77,11 @@ class TestComponentConsistency(unittest.TestCase):
         self.assertIn("idotmatrix_rotate_timer", automations_txt)
         self.assertIn('minutes: "/5"', automations_txt)
         self.assertIn("idotmatrix_render_active_screen", automations_txt)
+        snippet_txt = (examples_dir / "configuration.yaml.snippet").read_text(encoding="utf-8")
+        self.assertIn("- mac_address:", snippet_txt)
+        self.assertIn("platform: group", snippet_txt)
+        self.assertIn("light.idotmatrix_32x32", snippet_txt)
+        self.assertIn("light.idotmatrix_cuarto", snippet_txt)
 
     def test_assets_bundled(self) -> None:
         assets_dir = COMP_DIR / "assets"

@@ -55,6 +55,12 @@ class IDotMatrixModeSensor(SensorEntity):
             "mac_address": self._hub.mac,
             "last_updated": self._hub.last_updated,
             "last_error": self._hub.last_error,
+            "sprite_title": self._hub.last_sprite_title,
+            "sprite_topic": self._hub.last_sprite_topic,
+            "sprite_source": self._hub.last_sprite_source,
+            "sprite_db_count": self._hub.sprite_db_count,
+            "sprite_db_remaining": self._hub.sprite_db_remaining,
+            "sprite_db_updated": self._hub.sprite_db_updated,
         }
 
     async def async_added_to_hass(self) -> None:

@@ -5,35 +5,104 @@ views:
     path: matrix
     cards:
       - type: light
-        entity: light.idotmatrix_32x32
-        name: iDotMatrix 32x32
+        entity: light.all_idotmatrix_panels
+        name: All Matrices (Sala + Cuarto)
+
+      - type: horizontal-stack
+        cards:
+          - type: picture-entity
+            entity: image.idotmatrix_32x32_live_preview
+            name: Sala Live Preview
+            show_state: false
+          - type: picture-entity
+            entity: image.idotmatrix_cuarto_live_preview
+            name: Cuarto Live Preview
+            show_state: false
+
+      - type: markdown
+        title: Active Random Sprite (24h Deck)
+        content: >-
+          **Sprite:** {{ state_attr('sensor.idotmatrix_32x32_mode', 'sprite_title') or state_attr('sensor.idotmatrix_cuarto_mode', 'sprite_title') or '—' }}
+          **Topic:** {{ state_attr('sensor.idotmatrix_32x32_mode', 'sprite_topic') or state_attr('sensor.idotmatrix_cuarto_mode', 'sprite_topic') or '—' }}
+          **Source:** {{ state_attr('sensor.idotmatrix_32x32_mode', 'sprite_source') or state_attr('sensor.idotmatrix_cuarto_mode', 'sprite_source') or '—' }}
+          **Deck:** {{ state_attr('sensor.idotmatrix_32x32_mode', 'sprite_db_remaining') if state_attr('sensor.idotmatrix_32x32_mode', 'sprite_db_remaining') is not none else 0 }} unshown / {{ state_attr('sensor.idotmatrix_32x32_mode', 'sprite_db_count') or 0 }} total
+          **Last 24h DB Refresh:** {{ state_attr('sensor.idotmatrix_32x32_mode', 'sprite_db_updated') or 'Pending' }}
+
+      - type: picture-entity
+        entity: image.idotmatrix_32x32_sprite_deck
+        name: Today's 24h Sprite Deck (120 Sprites)
+        show_state: false
+
+      - type: horizontal-stack
+        cards:
+          - type: button
+            name: Next Sprite (Mirror Both)
+            icon: mdi:image-refresh-outline
+            show_state: false
+            tap_action:
+              action: perform-action
+              perform_action: idotmatrix.show_sprite
+              data:
+                skip_if_off: true
+          - type: button
+            name: Refresh 24h Sprite DB
+            icon: mdi:database-refresh-outline
+            entity: button.idotmatrix_32x32_refresh_sprite_db
 
       - type: entities
-        title: 5-Minute Dashboard Rotation
+        title: 5-Minute Mirror Rotation
         state_color: true
         entities:
           - entity: input_select.idotmatrix_active_screen
             name: Rotating Screen
+          - entity: input_select.idotmatrix_slot3_mode
+            name: 3rd Slot Mode (Sprite / Maze)
+          - entity: input_select.idotmatrix_sprite_topic
+            name: Sprite Topic Filter
           - entity: automation.idotmatrix_advance_screen_every_5_minutes
             name: 5-Min Rotation Timer
-          - entity: automation.idotmatrix_render_active_screen
+          - entity: automation.idotmatrix_render_active_dashboard_screen
             name: Screen Renderer Automation
-          - entity: select.idotmatrix_32x32_screen
-            name: Quick Screen Override
-          - entity: sensor.idotmatrix_32x32_mode
-            name: Current Matrix Mode
+          - entity: automation.idotmatrix_refresh_sprite_db_every_24_hours
+            name: Daily 24h Sprite DB Refresh
 
       - type: entities
-        title: Display Controls
+        title: Sala Matrix
+        state_color: true
         entities:
+          - entity: light.idotmatrix_32x32
+            name: Sala Power & Brightness
+          - entity: select.idotmatrix_32x32_screen
+            name: Sala Quick Override
+          - entity: sensor.idotmatrix_32x32_mode
+            name: Sala Mode
           - entity: switch.idotmatrix_32x32_flip_180
-            name: Flip 180°
+            name: Sala Flip 180°
           - entity: button.idotmatrix_32x32_sync_time
-            name: Sync RTC & Device Info
+            name: Sala Sync RTC & Info
           - entity: button.idotmatrix_32x32_freeze_toggle
-            name: Freeze / Pause
+            name: Sala Freeze / Pause
           - entity: button.idotmatrix_32x32_reset_clear_storage
-            name: Reset & Clear Storage
+            name: Sala Reset & Clear Storage
+
+      - type: entities
+        title: Cuarto Matrix
+        state_color: true
+        entities:
+          - entity: light.idotmatrix_cuarto
+            name: Cuarto Power & Brightness
+          - entity: select.idotmatrix_cuarto_screen
+            name: Cuarto Quick Override
+          - entity: sensor.idotmatrix_cuarto_mode
+            name: Cuarto Mode
+          - entity: switch.idotmatrix_cuarto_flip_180
+            name: Cuarto Flip 180°
+          - entity: button.idotmatrix_cuarto_sync_time
+            name: Cuarto Sync RTC & Info
+          - entity: button.idotmatrix_cuarto_freeze_toggle
+            name: Cuarto Freeze / Pause
+          - entity: button.idotmatrix_cuarto_reset_clear_storage
+            name: Cuarto Reset & Clear Storage
 
       - type: entities
         title: Live Dashboard Sources
