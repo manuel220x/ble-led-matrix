@@ -173,6 +173,7 @@ class IDotMatrixHub:
 
         # Tracked entity state
         self.is_on: bool = True
+        self.asleep_by_schedule: bool = False
         self.brightness_pct: int = 80
         self.rgb_color: tuple[int, int, int] = (0, 255, 200)
         self.effect: str | None = None
@@ -333,16 +334,18 @@ class IDotMatrixHub:
                         self._is_connected = False
                         self._in_diy_mode = False
 
-    def _cancel_rotation_handles(self) -> None:
-        for attr in (
-            "_rotation_timer_unsub",
-            "_sensor_debounce_unsub",
-            "_wake_render_unsub",
-        ):
+    def _cancel_pending_renders(self) -> None:
+        for attr in ("_sensor_debounce_unsub", "_wake_render_unsub"):
             unsub = getattr(self, attr, None)
             if unsub is not None:
                 unsub()
                 setattr(self, attr, None)
+
+    def _cancel_rotation_handles(self) -> None:
+        self._cancel_pending_renders()
+        if self._rotation_timer_unsub is not None:
+            self._rotation_timer_unsub()
+            self._rotation_timer_unsub = None
         if self._sensor_unsub is not None:
             self._sensor_unsub()
             self._sensor_unsub = None
@@ -481,8 +484,11 @@ class IDotMatrixHub:
         info = await self._run_command(_action)
         if info is not None:
             self.firmware_version = str(info.firmware_version)
-            if info.switch_status in (0, 1):
-                self.is_on = bool(info.switch_status)
+            if info.switch_status == 1:
+                self.is_on = True
+                self.asleep_by_schedule = False
+            elif info.switch_status == 0:
+                self.is_on = False
             self._notify_listeners()
             return {
                 "firmware_version": info.firmware_version,
@@ -504,6 +510,7 @@ class IDotMatrixHub:
         async def _action(client: IDotMatrixClient) -> None:
             await client.turn_on()
             self.is_on = True
+            self.asleep_by_schedule = False
             if brightness_pct is not None:
                 pct = max(5, min(100, int(brightness_pct)))
                 await client.set_brightness(pct)
@@ -557,14 +564,25 @@ class IDotMatrixHub:
             return
         raise HomeAssistantError(f"Unknown iDotMatrix light effect: {effect_name}")
 
-    async def async_turn_off(self) -> None:
+    async def _async_power_off(self, *, asleep_by_schedule: bool) -> None:
+        self._cancel_pending_renders()
+
         async def _action(client: IDotMatrixClient) -> None:
             await client.turn_off()
             self.is_on = False
+            self.asleep_by_schedule = asleep_by_schedule
             self._in_diy_mode = False
             self._last_frame_digest = None
 
         await self._run_command(_action)
+
+    async def async_turn_off(self) -> None:
+        """Manually shut down this panel (stays off across scheduled wake-up)."""
+        await self._async_power_off(asleep_by_schedule=False)
+
+    async def async_enter_sleep(self) -> None:
+        """Turn off this panel for the configured sleep window (eligible for wake at sleep_end)."""
+        await self._async_power_off(asleep_by_schedule=True)
 
     async def async_set_brightness(self, brightness_pct: int) -> None:
         pct = max(5, min(100, int(brightness_pct)))
@@ -603,6 +621,7 @@ class IDotMatrixHub:
             await client.common.set_time(self._local_naive_now())
             await client.clock.show(style=style_clamped, show_date=show_date, hour24=hour24, color=rgb)
             self.is_on = True
+            self.asleep_by_schedule = False
             self.rgb_color = rgb
             self.active_mode = "clock"
             self.active_screen = "Clock"
@@ -624,6 +643,7 @@ class IDotMatrixHub:
         async def _action(client: IDotMatrixClient) -> None:
             await client.effect.show(style=style_clamped, colors=palette)
             self.is_on = True
+            self.asleep_by_schedule = False
             self.active_mode = "effect"
             self.active_screen = None
             self._in_diy_mode = False
@@ -668,6 +688,7 @@ class IDotMatrixHub:
                 text_bg_color=bg_rgb,
             )
             self.is_on = True
+            self.asleep_by_schedule = False
             self.rgb_color = rgb
             self.effect = None
             self.active_mode = "text"
@@ -722,6 +743,7 @@ class IDotMatrixHub:
                 self._in_diy_mode = True
             await client.image.upload_image_pixeldata(pixels)
             self.is_on = True
+            self.asleep_by_schedule = False
             self.effect = None
             self.active_mode = mode_label
             self._last_frame_digest = digest
@@ -754,6 +776,7 @@ class IDotMatrixHub:
                     self._in_diy_mode = False
                     await client.image.show_image_file(path, resize_mode=rmode, png=True)
                 self.is_on = True
+                self.asleep_by_schedule = False
                 self.effect = None
                 self.active_mode = "image"
                 self.active_screen = None
@@ -785,6 +808,7 @@ class IDotMatrixHub:
         async def _action(client: IDotMatrixClient) -> None:
             await client.gif.upload_gif_file(path, resize_mode=rmode)
             self.is_on = True
+            self.asleep_by_schedule = False
             self.effect = None
             self.active_mode = "gif"
             self.active_screen = None
@@ -801,6 +825,7 @@ class IDotMatrixHub:
         async def _action(client: IDotMatrixClient) -> None:
             await client.graffiti.set_pixel(rgb, (px, py))
             self.is_on = True
+            self.asleep_by_schedule = False
             self.active_mode = "graffiti"
             self.active_screen = None
             self._in_diy_mode = False
@@ -821,6 +846,7 @@ class IDotMatrixHub:
             self._in_diy_mode = False
             self._last_frame_digest = None
             self.is_on = True
+            self.asleep_by_schedule = False
             self.effect = None
             self.active_mode = "idle"
             self.active_screen = None
@@ -932,6 +958,7 @@ class IDotMatrixHub:
                 max_size_kb=MAZE_MAX_SIZE_KB,
             )
             self.is_on = True
+            self.asleep_by_schedule = False
             self.effect = None
             self.active_mode = "maze"
             self.active_screen = "Maze Solver"
@@ -1104,6 +1131,17 @@ class IDotMatrixHub:
             await self.async_show_image(preset="ha")
         else:
             raise HomeAssistantError(f"Unsupported screen option: {option}")
+
+    def restore_power_state(
+        self,
+        *,
+        is_on: bool | None = None,
+        asleep_by_schedule: bool = False,
+    ) -> None:
+        """Restore persisted power and scheduled-sleep state on HA startup without BLE I/O."""
+        if is_on is not None:
+            self.is_on = bool(is_on)
+        self.asleep_by_schedule = bool(asleep_by_schedule) if not self.is_on else False
 
     def restore_auto_rotate(self, enabled: bool) -> None:
         """Restore persisted auto-rotate flag on HA startup without BLE I/O."""

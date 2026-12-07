@@ -69,6 +69,7 @@ class TestComponentConsistency(unittest.TestCase):
             "show_maze",
             "show_sprite",
             "refresh_sprite_db",
+            "sleep_panel",
         }
         self.assertEqual(top_keys, expected_services)
 
@@ -84,6 +85,8 @@ class TestComponentConsistency(unittest.TestCase):
         automations_txt = (examples_dir / "automations.yaml").read_text(encoding="utf-8")
         self.assertIn("idotmatrix_refresh_sprite_db_daily", automations_txt)
         self.assertIn("idotmatrix_sleep_window", automations_txt)
+        self.assertIn("idotmatrix.sleep_panel", automations_txt)
+        self.assertIn("asleep_by_schedule", automations_txt)
         self.assertNotIn("idotmatrix_rotate_timer", automations_txt)
         self.assertNotIn("idotmatrix_render_active_screen", automations_txt)
 
@@ -100,8 +103,17 @@ class TestComponentConsistency(unittest.TestCase):
         self.assertIn("title: Overview", lovelace_txt)
         self.assertIn("title: Sprite Deck", lovelace_txt)
         self.assertIn("title: Schedule & System", lovelace_txt)
+        self.assertIn("Off (Manual", lovelace_txt)
 
     def test_per_device_rotation_and_sleep_entities_defined(self) -> None:
+        light_txt = (COMP_DIR / "light.py").read_text(encoding="utf-8")
+        self.assertIn("RestoreEntity", light_txt)
+        self.assertIn("asleep_by_schedule", light_txt)
+
+        hub_txt = (COMP_DIR / "hub.py").read_text(encoding="utf-8")
+        self.assertIn("async_enter_sleep", hub_txt)
+        self.assertIn("restore_power_state", hub_txt)
+
         switch_txt = (COMP_DIR / "switch.py").read_text(encoding="utf-8")
         self.assertIn("IDotMatrixSleepScheduleSwitch", switch_txt)
         self.assertIn("IDotMatrixAutoRotateSwitch", switch_txt)

@@ -50,6 +50,7 @@ class IDotMatrixModeSensor(SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         return {
+            "asleep_by_schedule": self._hub.asleep_by_schedule,
             "active_screen": self._hub.active_screen,
             "firmware_version": self._hub.firmware_version,
             "mac_address": self._hub.mac,

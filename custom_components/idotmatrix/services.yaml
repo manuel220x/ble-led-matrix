@@ -449,3 +449,13 @@ refresh_sprite_db:
       default: true
       selector:
         boolean:
+
+sleep_panel:
+  name: Enter Scheduled Sleep
+  description: Turn off the target panel(s) for the configured sleep window so they wake automatically at sleep_end without affecting manually shut-down rooms.
+  fields:
+    entity_id:
+      name: Matrix Entity
+      selector:
+        entity:
+          integration: idotmatrix

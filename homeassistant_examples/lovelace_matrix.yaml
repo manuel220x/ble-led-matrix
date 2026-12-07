@@ -10,6 +10,21 @@ views:
         features:
           - type: light-brightness
 
+      - type: horizontal-stack
+        cards:
+          - type: tile
+            entity: light.idotmatrix_32x32
+            name: Sala
+            icon: mdi:sofa
+            features:
+              - type: light-brightness
+          - type: tile
+            entity: light.idotmatrix_cuarto
+            name: Cuarto
+            icon: mdi:bed
+            features:
+              - type: light-brightness
+
       - type: glance
         show_name: true
         show_state: true
@@ -36,16 +51,14 @@ views:
 
       - type: markdown
         content: >-
-          **Sala:** {{ state_attr('sensor.idotmatrix_32x32_mode', 'active_screen') or states('sensor.idotmatrix_32x32_mode') }}{% if is_state('sensor.idotmatrix_32x32_mode', 'sprite') and state_attr('sensor.idotmatrix_32x32_mode', 'sprite_title') %} — *{{ state_attr('sensor.idotmatrix_32x32_mode', 'sprite_title') }}* ({{ state_attr('sensor.idotmatrix_32x32_mode', 'sprite_topic') }}){% endif %}{% if state_attr('sensor.idotmatrix_32x32_mode', 'last_error') %} | Warning: `{{ state_attr('sensor.idotmatrix_32x32_mode', 'last_error') }}`{% endif %}
+          **Sala:** {% if is_state('light.idotmatrix_32x32', 'off') and state_attr('light.idotmatrix_32x32', 'asleep_by_schedule') == true %}Sleeping (wakes at {{ states('input_datetime.idotmatrix_sleep_end')[:5] if states('input_datetime.idotmatrix_sleep_end') not in ['unknown', 'unavailable', ''] else '07:00' }}){% elif is_state('light.idotmatrix_32x32', 'off') %}Off (Manual — stays off until turned on){% else %}{{ state_attr('sensor.idotmatrix_32x32_mode', 'active_screen') or states('sensor.idotmatrix_32x32_mode') }}{% if is_state('sensor.idotmatrix_32x32_mode', 'sprite') and state_attr('sensor.idotmatrix_32x32_mode', 'sprite_title') %} — *{{ state_attr('sensor.idotmatrix_32x32_mode', 'sprite_title') }}* ({{ state_attr('sensor.idotmatrix_32x32_mode', 'sprite_topic') }}){% endif %}{% endif %}{% if state_attr('sensor.idotmatrix_32x32_mode', 'last_error') %} | Warning: `{{ state_attr('sensor.idotmatrix_32x32_mode', 'last_error') }}`{% endif %}
 
-          **Cuarto:** {{ state_attr('sensor.idotmatrix_cuarto_mode', 'active_screen') or states('sensor.idotmatrix_cuarto_mode') }}{% if is_state('sensor.idotmatrix_cuarto_mode', 'sprite') and state_attr('sensor.idotmatrix_cuarto_mode', 'sprite_title') %} — *{{ state_attr('sensor.idotmatrix_cuarto_mode', 'sprite_title') }}* ({{ state_attr('sensor.idotmatrix_cuarto_mode', 'sprite_topic') }}){% endif %}{% if state_attr('sensor.idotmatrix_cuarto_mode', 'last_error') %} | Warning: `{{ state_attr('sensor.idotmatrix_cuarto_mode', 'last_error') }}`{% endif %}
+          **Cuarto:** {% if is_state('light.idotmatrix_cuarto', 'off') and state_attr('light.idotmatrix_cuarto', 'asleep_by_schedule') == true %}Sleeping (wakes at {{ states('input_datetime.idotmatrix_sleep_end')[:5] if states('input_datetime.idotmatrix_sleep_end') not in ['unknown', 'unavailable', ''] else '07:00' }}){% elif is_state('light.idotmatrix_cuarto', 'off') %}Off (Manual — stays off until turned on){% else %}{{ state_attr('sensor.idotmatrix_cuarto_mode', 'active_screen') or states('sensor.idotmatrix_cuarto_mode') }}{% if is_state('sensor.idotmatrix_cuarto_mode', 'sprite') and state_attr('sensor.idotmatrix_cuarto_mode', 'sprite_title') %} — *{{ state_attr('sensor.idotmatrix_cuarto_mode', 'sprite_title') }}* ({{ state_attr('sensor.idotmatrix_cuarto_mode', 'sprite_topic') }}){% endif %}{% endif %}{% if state_attr('sensor.idotmatrix_cuarto_mode', 'last_error') %} | Warning: `{{ state_attr('sensor.idotmatrix_cuarto_mode', 'last_error') }}`{% endif %}
 
       - type: entities
         title: Sala (Living Room)
         state_color: true
         entities:
-          - entity: light.idotmatrix_32x32
-            name: Power & Brightness
           - entity: select.idotmatrix_32x32_rotation_mode
             name: Rotation Mode
           - entity: switch.idotmatrix_32x32_auto_rotate
@@ -63,8 +76,6 @@ views:
         title: Cuarto (Bedroom)
         state_color: true
         entities:
-          - entity: light.idotmatrix_cuarto
-            name: Power & Brightness
           - entity: select.idotmatrix_cuarto_rotation_mode
             name: Rotation Mode
           - entity: switch.idotmatrix_cuarto_auto_rotate

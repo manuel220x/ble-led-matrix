@@ -12,7 +12,7 @@
 
 - id: idotmatrix_sleep_window
   alias: "iDotMatrix: Sleep Window Schedule"
-  description: Turn off sleep-enabled panels during the configured sleep window and wake them afterward.
+  description: Turn off sleep-enabled panels during the configured sleep window and wake them afterward; manually shut-down rooms stay off until turned back on.
   triggers:
     - trigger: time
       at: input_datetime.idotmatrix_sleep_start
@@ -95,8 +95,8 @@
                 - condition: template
                   value_template: "{{ is_state(triggered_light, 'on') }}"
               then:
-                - action: light.turn_off
-                  target:
+                - action: idotmatrix.sleep_panel
+                  data:
                     entity_id: "{{ triggered_light }}"
                   continue_on_error: true
         - conditions:
@@ -110,8 +110,8 @@
                       - condition: template
                         value_template: "{{ is_state(repeat.item, 'on') }}"
                     then:
-                      - action: light.turn_off
-                        target:
+                      - action: idotmatrix.sleep_panel
+                        data:
                           entity_id: "{{ repeat.item }}"
                         continue_on_error: true
         - conditions:
@@ -123,7 +123,7 @@
                 sequence:
                   - if:
                       - condition: template
-                        value_template: "{{ is_state(repeat.item, 'off') }}"
+                        value_template: "{{ is_state(repeat.item, 'off') and state_attr(repeat.item, 'asleep_by_schedule') == true }}"
                     then:
                       - action: light.turn_on
                         target:

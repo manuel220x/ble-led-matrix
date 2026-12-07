@@ -180,6 +180,8 @@ SERVICE_REFRESH_SPRITE_DB_SCHEMA = vol.Schema(
     }
 )
 
+SERVICE_SLEEP_PANEL_SCHEMA = vol.Schema({**_TARGET_FIELDS})
+
 
 def _resolve_hubs(hass: HomeAssistant, call: ServiceCall) -> list[IDotMatrixHub]:
     hubs: dict[str, IDotMatrixHub] = hass.data.get(DOMAIN, {})
@@ -417,6 +419,12 @@ def _register_services(hass: HomeAssistant) -> None:
         )
         _broadcast_sprite_stats(hass, stats)
 
+    async def _handle_sleep_panel(call: ServiceCall) -> None:
+        await _run_on_hubs(
+            _resolve_hubs(hass, call),
+            lambda hub: hub.async_enter_sleep(),
+        )
+
     hass.services.async_register(DOMAIN, "show_text", _handle_show_text, schema=SERVICE_SHOW_TEXT_SCHEMA)
     hass.services.async_register(DOMAIN, "show_image", _handle_show_image, schema=SERVICE_SHOW_IMAGE_SCHEMA)
     hass.services.async_register(DOMAIN, "show_gif", _handle_show_gif, schema=SERVICE_SHOW_GIF_SCHEMA)
@@ -434,6 +442,9 @@ def _register_services(hass: HomeAssistant) -> None:
     hass.services.async_register(DOMAIN, "show_sprite", _handle_show_sprite, schema=SERVICE_SHOW_SPRITE_SCHEMA)
     hass.services.async_register(
         DOMAIN, "refresh_sprite_db", _handle_refresh_sprite_db, schema=SERVICE_REFRESH_SPRITE_DB_SCHEMA
+    )
+    hass.services.async_register(
+        DOMAIN, "sleep_panel", _handle_sleep_panel, schema=SERVICE_SLEEP_PANEL_SCHEMA
     )
 
 

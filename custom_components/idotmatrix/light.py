@@ -17,6 +17,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import DOMAIN, LIGHT_EFFECTS
 from .hub import IDotMatrixHub
@@ -32,7 +33,7 @@ async def async_setup_entry(
     async_add_entities([IDotMatrixLight(hub)])
 
 
-class IDotMatrixLight(LightEntity):
+class IDotMatrixLight(RestoreEntity, LightEntity):
     """Represents the iDotMatrix 32x32 LED matrix power, brightness, solid color, and effects."""
 
     _attr_has_entity_name = True
@@ -71,8 +72,24 @@ class IDotMatrixLight(LightEntity):
     def effect(self) -> str | None:
         return self._hub.effect
 
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "asleep_by_schedule": self._hub.asleep_by_schedule,
+        }
+
     async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last_state = await self.async_get_last_state()
+        if last_state is not None and last_state.state in ("on", "off"):
+            restored_on = last_state.state == "on"
+            restored_asleep = bool(last_state.attributes.get("asleep_by_schedule", False))
+            self._hub.restore_power_state(
+                is_on=restored_on,
+                asleep_by_schedule=restored_asleep if not restored_on else False,
+            )
         self.async_on_remove(self._hub.async_add_listener(self._handle_update))
+        self.async_write_ha_state()
 
     @callback
     def _handle_update(self) -> None:

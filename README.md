@@ -161,7 +161,7 @@ Store your panel's BLE MAC address in Home Assistant's `secrets.yaml` (never in 
 ### Exposed Entities & Services
 
 * **Entities (per configured panel):**
-  * `light.<panel>` — Power ON/OFF, brightness (5–100%), solid RGB color, and built-in clock/effect presets (plus `light.all_idotmatrix_panels` master group)
+  * `light.<panel>` — Power ON/OFF, brightness (5–100%), solid RGB color, and built-in clock/effect presets (plus `light.all_idotmatrix_panels` master group); persists power and `asleep_by_schedule` across restarts so manual room shutdown (`light.turn_off`) stays off past the 07:00 wake schedule
   * `select.<panel>_rotation_mode`, `switch.<panel>_auto_rotate`, `number.<panel>_rotation_interval`, `select.<panel>_sprite_topic` — Independent per-display rotation mode, on/off toggle, timer interval (1–60 min), and sprite topic filter (persisted across restarts)
   * `image.<panel>_live_preview` — Crisp 256×256 nearest-neighbor upscaled PNG preview of the current 32×32 frame
   * `image.<panel>_sprite_deck` — Labeled visual contact sheet PNG of all ~120 sprites in today's 24h deck
@@ -175,6 +175,7 @@ Store your panel's BLE MAC address in Home Assistant's `secrets.yaml` (never in 
   * `idotmatrix.show_sprite` — Picks 1 unshown 32x32 sprite from today's 24h SQLite deck across 14 topics (`minecraft`, `mindustry`, `mario`, `cute_animals`, `memes`, `3ds_gaming`, `pop_culture`, `math`, `space`, `fun`, `retro_arcade`, `maker_3d`, `food_drinks`, `fantasy_rpg`)
   * `idotmatrix.refresh_sprite_db` — Pulls fresh sprites from online catalogs + daily procedural art into `sprites.db` and prunes old cycle PNGs
   * `idotmatrix.show_maze` — Modular pre-compiled GIF generator (`modes/maze.py`, 6-seed bounded pool, ≤ 96 frames, ≤ 28 KB) animating maze carving, BFS wave exploration, and shortest-path solving
+  * `idotmatrix.sleep_panel` — Turns off target panel(s) for the configured sleep window (`asleep_by_schedule: true`) so `07:00` wake-up skips rooms manually shut down
   * `idotmatrix.show_text`, `idotmatrix.show_image`, `idotmatrix.show_gif`, `idotmatrix.show_clock`, `idotmatrix.show_effect`, `idotmatrix.set_pixel`, `idotmatrix.reset_device`
 
 ### Dashboard Frame Reliability
