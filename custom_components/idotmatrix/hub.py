@@ -17,6 +17,12 @@ from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.event import (
+    EventStateChangedData,
+    async_call_later,
+    async_track_state_change_event,
+)
+from homeassistant.core import Event
 from homeassistant.util import dt as dt_util
 from idotmatrix.client import IDotMatrixClient
 from idotmatrix.connection_manager import ConnectionListener, UploadError
@@ -33,11 +39,17 @@ from .const import (
     DEFAULT_PRINTER_ONLINE_ENTITY,
     DEFAULT_PRINTER_PROGRESS_ENTITY,
     DEFAULT_PRINTER_STATUS_ENTITY,
+    DEFAULT_ROTATION_INTERVAL_MIN,
+    DEFAULT_ROTATION_MODE,
     DEFAULT_TEMPERATURE_ENTITY,
     IDLE_DISCONNECT_SECONDS,
     LIGHT_EFFECT_TO_CLOCK,
     LIGHT_EFFECT_TO_EFFECT,
+    MAX_ROTATION_INTERVAL_MIN,
+    MIN_ROTATION_INTERVAL_MIN,
     NAMED_COLORS,
+    ROTATION_MODE_SLOTS,
+    SPRITE_TOPIC_OPTIONS,
     TEXT_COLOR_MODES,
     TEXT_MODES,
 )
@@ -145,6 +157,19 @@ class IDotMatrixHub:
         self._sprite_refresh_lock = sprite_refresh_lock or asyncio.Lock()
         self._sprite_bg_task: asyncio.Task[Any] | None = None
         self._shutting_down = False
+
+        # Per-device independent rotation scheduler state
+        self.auto_rotate: bool = True
+        self.rotation_interval_min: int = DEFAULT_ROTATION_INTERVAL_MIN
+        self.rotation_mode: str = DEFAULT_ROTATION_MODE
+        self.sprite_topic: str = "all"
+        self._rotation_step: int = 0
+        self._rotation_active: bool = False
+        self._rotation_timer_unsub: CALLBACK_TYPE | None = None
+        self._sensor_unsub: CALLBACK_TYPE | None = None
+        self._sensor_debounce_unsub: CALLBACK_TYPE | None = None
+        self._wake_render_unsub: CALLBACK_TYPE | None = None
+        self._rotation_task: asyncio.Task[Any] | None = None
 
         # Tracked entity state
         self.is_on: bool = True
@@ -308,10 +333,27 @@ class IDotMatrixHub:
                         self._is_connected = False
                         self._in_diy_mode = False
 
+    def _cancel_rotation_handles(self) -> None:
+        for attr in (
+            "_rotation_timer_unsub",
+            "_sensor_debounce_unsub",
+            "_wake_render_unsub",
+        ):
+            unsub = getattr(self, attr, None)
+            if unsub is not None:
+                unsub()
+                setattr(self, attr, None)
+        if self._sensor_unsub is not None:
+            self._sensor_unsub()
+            self._sensor_unsub = None
+        if self._rotation_task is not None and not self._rotation_task.done():
+            self._rotation_task.cancel()
+
     async def async_shutdown(self) -> None:
-        """Cleanly disconnect and release Bluetooth callbacks."""
+        """Cleanly disconnect and release Bluetooth and rotation callbacks."""
         self._shutting_down = True
         self._cancel_idle_timer()
+        self._cancel_rotation_handles()
         if self._sprite_bg_task is not None and not self._sprite_bg_task.done():
             self._sprite_bg_task.cancel()
         if self._unsub_bt is not None:
@@ -457,6 +499,8 @@ class IDotMatrixHub:
         effect: str | None = None,
     ) -> None:
         """Turn screen on and optionally apply brightness, color, or effect."""
+        was_off = not self.is_on
+
         async def _action(client: IDotMatrixClient) -> None:
             await client.turn_on()
             self.is_on = True
@@ -477,6 +521,14 @@ class IDotMatrixHub:
                 self._last_frame_digest = None
 
         await self._run_command(_action)
+        if (
+            was_off
+            and effect is None
+            and rgb_color is None
+            and self._rotation_active
+            and not self._shutting_down
+        ):
+            self._schedule_wake_catchup_render()
 
     async def _apply_light_effect(
         self,
@@ -1052,3 +1104,189 @@ class IDotMatrixHub:
             await self.async_show_image(preset="ha")
         else:
             raise HomeAssistantError(f"Unsupported screen option: {option}")
+
+    def restore_auto_rotate(self, enabled: bool) -> None:
+        """Restore persisted auto-rotate flag on HA startup without BLE I/O."""
+        self.auto_rotate = bool(enabled)
+
+    def restore_rotation_interval(self, minutes: int) -> None:
+        """Restore persisted rotation interval (1–60 min) on HA startup."""
+        self.rotation_interval_min = max(
+            MIN_ROTATION_INTERVAL_MIN,
+            min(MAX_ROTATION_INTERVAL_MIN, int(minutes)),
+        )
+
+    def restore_rotation_mode(self, mode: str) -> None:
+        """Restore persisted rotation mode preset on HA startup."""
+        if mode in ROTATION_MODE_SLOTS:
+            self.rotation_mode = mode
+
+    def restore_sprite_topic(self, topic: str) -> None:
+        """Restore persisted sprite topic filter on HA startup."""
+        norm = topic.strip().lower()
+        if norm in SPRITE_TOPIC_OPTIONS:
+            self.sprite_topic = norm
+
+    def get_rotation_slots(self) -> tuple[str, ...]:
+        """Return ordered screen slot names for this panel's current rotation mode."""
+        return ROTATION_MODE_SLOTS.get(
+            self.rotation_mode,
+            ("printer", "temperature", "sprite"),
+        )
+
+    async def async_set_auto_rotate(self, enabled: bool) -> None:
+        """Enable or pause automatic screen rotation for this panel."""
+        self.auto_rotate = bool(enabled)
+        self._reschedule_rotation_timer()
+        self._notify_listeners()
+
+    async def async_set_rotation_interval(self, minutes: int) -> None:
+        """Update independent rotation interval in minutes and reschedule timer."""
+        self.rotation_interval_min = max(
+            MIN_ROTATION_INTERVAL_MIN,
+            min(MAX_ROTATION_INTERVAL_MIN, int(minutes)),
+        )
+        self._reschedule_rotation_timer()
+        self._notify_listeners()
+
+    async def async_set_rotation_mode(self, mode: str) -> None:
+        """Switch this panel's independent rotation mode preset."""
+        if mode not in ROTATION_MODE_SLOTS:
+            raise HomeAssistantError(f"Unsupported rotation mode: {mode}")
+        self.rotation_mode = mode
+        self._rotation_step = 0
+        self._reschedule_rotation_timer()
+        self._notify_listeners()
+        if self.is_on and not self._shutting_down:
+            await self.async_render_current_slot(advance=False)
+
+    async def async_set_sprite_topic(self, topic: str) -> None:
+        """Update this panel's sprite topic filter and refresh immediately if showing a sprite."""
+        norm = topic.strip().lower()
+        if norm not in SPRITE_TOPIC_OPTIONS:
+            raise HomeAssistantError(f"Unsupported sprite topic: {topic}")
+        self.sprite_topic = norm
+        self._notify_listeners()
+        if self.is_on and self.active_mode == "sprite" and not self._shutting_down:
+            await self.async_show_sprite(topic=self.sprite_topic)
+
+    def _reschedule_rotation_timer(self) -> None:
+        if self._rotation_timer_unsub is not None:
+            self._rotation_timer_unsub()
+            self._rotation_timer_unsub = None
+        if self._shutting_down or not self._rotation_active or not self.auto_rotate:
+            return
+        interval_sec = max(60, int(self.rotation_interval_min) * 60)
+        self._rotation_timer_unsub = async_call_later(
+            self.hass,
+            interval_sec,
+            self._on_rotation_timer,
+        )
+
+    @callback
+    def _on_rotation_timer(self, _now: datetime) -> None:
+        self._rotation_timer_unsub = None
+        if self._shutting_down:
+            return
+        self._reschedule_rotation_timer()
+        if not self.is_on or not self.auto_rotate:
+            return
+        if self._rotation_task is not None and not self._rotation_task.done():
+            return
+        self._rotation_task = self.hass.async_create_task(
+            self._async_safe_render_slot(advance=True)
+        )
+
+    def _schedule_wake_catchup_render(self) -> None:
+        if self._wake_render_unsub is not None:
+            self._wake_render_unsub()
+            self._wake_render_unsub = None
+
+        @callback
+        def _on_wake(_now: datetime) -> None:
+            self._wake_render_unsub = None
+            if self.is_on and not self._shutting_down:
+                self._rotation_task = self.hass.async_create_task(
+                    self._async_safe_render_slot(advance=False)
+                )
+
+        self._wake_render_unsub = async_call_later(self.hass, 1.5, _on_wake)
+
+    @callback
+    def _on_source_sensor_change(self, event: Event[EventStateChangedData]) -> None:
+        if self._shutting_down or not self.is_on:
+            return
+        entity_id = event.data.get("entity_id")
+        if entity_id in (DEFAULT_PRINTER_STATUS_ENTITY, DEFAULT_PRINTER_PROGRESS_ENTITY):
+            if self.active_mode != "printer_status":
+                return
+        elif entity_id in (DEFAULT_TEMPERATURE_ENTITY, DEFAULT_OUTDOOR_WEATHER_ENTITY):
+            if self.active_mode != "room_temperature":
+                return
+        else:
+            return
+
+        if self._sensor_debounce_unsub is not None:
+            self._sensor_debounce_unsub()
+
+        @callback
+        def _refresh_cb(_now: datetime) -> None:
+            self._sensor_debounce_unsub = None
+            if self.is_on and not self._shutting_down:
+                self._rotation_task = self.hass.async_create_task(
+                    self._async_safe_render_slot(advance=False)
+                )
+
+        self._sensor_debounce_unsub = async_call_later(self.hass, 3.0, _refresh_cb)
+
+    async def async_start_rotation_loop(self) -> None:
+        """Start this panel's independent rotation timer and live telemetry listeners."""
+        if self._shutting_down:
+            return
+        self._rotation_active = True
+        if self._sensor_unsub is not None:
+            self._sensor_unsub()
+        self._sensor_unsub = async_track_state_change_event(
+            self.hass,
+            [
+                DEFAULT_PRINTER_STATUS_ENTITY,
+                DEFAULT_PRINTER_PROGRESS_ENTITY,
+                DEFAULT_TEMPERATURE_ENTITY,
+                DEFAULT_OUTDOOR_WEATHER_ENTITY,
+            ],
+            self._on_source_sensor_change,
+        )
+        self._reschedule_rotation_timer()
+        if self.is_on:
+            await self._async_safe_render_slot(advance=False)
+
+    async def _async_safe_render_slot(self, *, advance: bool = False) -> None:
+        try:
+            await self.async_render_current_slot(advance=advance)
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Scheduled rotation update skipped for %s (%s): %s", self.name, self.mac, err)
+
+    async def async_render_current_slot(self, *, advance: bool = False) -> None:
+        """Render the current (or next) slot in this panel's rotation sequence."""
+        slots = self.get_rotation_slots()
+        if not slots:
+            return
+        if advance:
+            self._rotation_step = (self._rotation_step + 1) % len(slots)
+        else:
+            self._rotation_step = self._rotation_step % len(slots)
+
+        slot = slots[self._rotation_step]
+        if slot == "printer":
+            await self.async_show_printer_status()
+        elif slot == "temperature":
+            await self.async_show_temperature()
+        elif slot == "sprite":
+            await self.async_show_sprite(topic=self.sprite_topic)
+        elif slot == "maze":
+            await self.async_show_maze()
+        elif slot == "clock":
+            if not (self.active_mode == "clock" and self.last_error is None):
+                await self.async_show_clock()

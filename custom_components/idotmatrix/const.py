@@ -95,3 +95,38 @@ NAMED_COLORS: dict[str, tuple[int, int, int]] = {
     "orange": (255, 128, 0),
     "purple": (128, 0, 255),
 }
+
+SPRITE_TOPIC_OPTIONS: list[str] = [
+    "all",
+    "minecraft",
+    "mindustry",
+    "mario",
+    "cute_animals",
+    "memes",
+    "3ds_gaming",
+    "pop_culture",
+    "math",
+    "space",
+    "fun",
+    "retro_arcade",
+    "maker_3d",
+    "food_drinks",
+    "fantasy_rpg",
+]
+
+ROTATION_MODE_SLOTS: dict[str, tuple[str, ...]] = {
+    "All (Printer + Temp + Sprite)": ("printer", "temperature", "sprite"),
+    "All (Printer + Temp + Maze)": ("printer", "temperature", "maze"),
+    "Telemetry Only (Printer + Temp)": ("printer", "temperature"),
+    "Sprites Only": ("sprite",),
+    "Pinned: Printer Status": ("printer",),
+    "Pinned: Room Temperature": ("temperature",),
+    "Pinned: Maze Solver": ("maze",),
+    "Pinned: Clock": ("clock",),
+}
+ROTATION_MODES: list[str] = list(ROTATION_MODE_SLOTS.keys())
+
+DEFAULT_ROTATION_MODE = "All (Printer + Temp + Sprite)"
+DEFAULT_ROTATION_INTERVAL_MIN = 5
+MIN_ROTATION_INTERVAL_MIN = 1
+MAX_ROTATION_INTERVAL_MIN = 60

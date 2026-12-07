@@ -27,6 +27,7 @@ async def async_setup_entry(
         [
             IDotMatrixFlipSwitch(hub),
             IDotMatrixSleepScheduleSwitch(hub),
+            IDotMatrixAutoRotateSwitch(hub),
         ]
     )
 
@@ -106,3 +107,45 @@ class IDotMatrixSleepScheduleSwitch(RestoreEntity, SwitchEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         self._is_on = False
         self.async_write_ha_state()
+
+
+class IDotMatrixAutoRotateSwitch(RestoreEntity, SwitchEntity):
+    """Per-device toggle enabling independent automatic screen rotation."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Auto Rotate"
+    _attr_icon = "mdi:autorenew"
+    _attr_should_poll = False
+
+    def __init__(self, hub: IDotMatrixHub) -> None:
+        self._hub = hub
+        self._attr_unique_id = f"{hub.mac}_auto_rotate"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, hub.mac)},
+            connections={(dr.CONNECTION_BLUETOOTH, hub.mac)},
+            name=hub.name,
+            manufacturer="iDotMatrix (JieLi TR2306H101-7)",
+            model="32x32 RGB LED Matrix",
+        )
+
+    @property
+    def is_on(self) -> bool:
+        return self._hub.auto_rotate
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last_state = await self.async_get_last_state()
+        if last_state is not None and last_state.state in ("on", "off"):
+            self._hub.restore_auto_rotate(last_state.state == "on")
+        self.async_on_remove(self._hub.async_add_listener(self._handle_update))
+        self.async_write_ha_state()
+
+    @callback
+    def _handle_update(self) -> None:
+        self.async_write_ha_state()
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self._hub.async_set_auto_rotate(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self._hub.async_set_auto_rotate(False)

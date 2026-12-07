@@ -61,6 +61,10 @@ class IDotMatrixModeSensor(SensorEntity):
             "sprite_db_count": self._hub.sprite_db_count,
             "sprite_db_remaining": self._hub.sprite_db_remaining,
             "sprite_db_updated": self._hub.sprite_db_updated,
+            "rotation_mode": self._hub.rotation_mode,
+            "auto_rotate": self._hub.auto_rotate,
+            "rotation_interval_min": self._hub.rotation_interval_min,
+            "rotation_sprite_topic": self._hub.sprite_topic,
         }
 
     async def async_added_to_hass(self) -> None:

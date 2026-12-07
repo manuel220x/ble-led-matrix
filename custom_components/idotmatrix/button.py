@@ -85,7 +85,7 @@ class IDotMatrixNextSpriteButton(_BaseIDotMatrixButton):
         super().__init__(hub, "next_sprite", "Next Sprite", "mdi:image-refresh-outline")
 
     async def async_press(self) -> None:
-        await self._hub.async_show_sprite()
+        await self._hub.async_show_sprite(topic=self._hub.sprite_topic)
 
 
 class IDotMatrixRefreshSpriteDbButton(_BaseIDotMatrixButton):

@@ -44,6 +44,14 @@ class TestComponentConsistency(unittest.TestCase):
         self.assertIn("Room Temperature", const.SCREEN_OPTIONS)
         self.assertIn("Random Sprite", const.SCREEN_OPTIONS)
         self.assertIn("Maze Solver", const.SCREEN_OPTIONS)
+        self.assertGreaterEqual(len(const.ROTATION_MODES), 8)
+        self.assertEqual(set(const.ROTATION_MODES), set(const.ROTATION_MODE_SLOTS.keys()))
+        self.assertIn(const.DEFAULT_ROTATION_MODE, const.ROTATION_MODE_SLOTS)
+        self.assertEqual(const.DEFAULT_ROTATION_INTERVAL_MIN, 5)
+        self.assertEqual(const.MIN_ROTATION_INTERVAL_MIN, 1)
+        self.assertEqual(const.MAX_ROTATION_INTERVAL_MIN, 60)
+        self.assertEqual(const.SPRITE_TOPIC_OPTIONS[0], "all")
+        self.assertEqual(len(const.SPRITE_TOPIC_OPTIONS), 15)
 
     def test_services_yaml_and_translations(self) -> None:
         raw_services = (COMP_DIR / "services.yaml").read_text(encoding="utf-8")
@@ -74,9 +82,11 @@ class TestComponentConsistency(unittest.TestCase):
             content = p.read_text(encoding="utf-8")
             self.assertNotRegex(content, r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")
         automations_txt = (examples_dir / "automations.yaml").read_text(encoding="utf-8")
-        self.assertIn("idotmatrix_rotate_timer", automations_txt)
-        self.assertIn('minutes: "/5"', automations_txt)
-        self.assertIn("idotmatrix_render_active_screen", automations_txt)
+        self.assertIn("idotmatrix_refresh_sprite_db_daily", automations_txt)
+        self.assertIn("idotmatrix_sleep_window", automations_txt)
+        self.assertNotIn("idotmatrix_rotate_timer", automations_txt)
+        self.assertNotIn("idotmatrix_render_active_screen", automations_txt)
+
         snippet_txt = (examples_dir / "configuration.yaml.snippet").read_text(encoding="utf-8")
         self.assertIn("- mac_address:", snippet_txt)
         self.assertIn("platform: group", snippet_txt)
@@ -84,12 +94,26 @@ class TestComponentConsistency(unittest.TestCase):
         self.assertIn("light.idotmatrix_cuarto", snippet_txt)
         self.assertIn("idotmatrix_sleep_start", snippet_txt)
         self.assertIn("idotmatrix_sleep_end", snippet_txt)
-        self.assertIn("idotmatrix_sleep_window", automations_txt)
+        self.assertNotIn("idotmatrix_active_screen", snippet_txt)
 
-    def test_sleep_switch_defined(self) -> None:
+        lovelace_txt = (examples_dir / "lovelace_matrix.yaml").read_text(encoding="utf-8")
+        self.assertIn("title: Overview", lovelace_txt)
+        self.assertIn("title: Sprite Deck", lovelace_txt)
+        self.assertIn("title: Schedule & System", lovelace_txt)
+
+    def test_per_device_rotation_and_sleep_entities_defined(self) -> None:
         switch_txt = (COMP_DIR / "switch.py").read_text(encoding="utf-8")
         self.assertIn("IDotMatrixSleepScheduleSwitch", switch_txt)
+        self.assertIn("IDotMatrixAutoRotateSwitch", switch_txt)
         self.assertIn("RestoreEntity", switch_txt)
+
+        number_txt = (COMP_DIR / "number.py").read_text(encoding="utf-8")
+        self.assertIn("IDotMatrixRotationIntervalNumber", number_txt)
+        self.assertIn("RestoreNumber", number_txt)
+
+        select_txt = (COMP_DIR / "select.py").read_text(encoding="utf-8")
+        self.assertIn("IDotMatrixRotationModeSelect", select_txt)
+        self.assertIn("IDotMatrixSpriteTopicSelect", select_txt)
 
     def test_assets_bundled(self) -> None:
         assets_dir = COMP_DIR / "assets"

@@ -36,6 +36,7 @@ PLATFORMS: list[Platform] = [
     Platform.LIGHT,
     Platform.SELECT,
     Platform.SWITCH,
+    Platform.NUMBER,
     Platform.BUTTON,
     Platform.SENSOR,
     Platform.IMAGE,
@@ -499,6 +500,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             await hub.async_schedule_sprite_db_check()
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Sprite DB startup check skipped (%s): %s", hub.mac, err)
+        # Wait until after the 15s sleep-window automation finishes before initial rotation render
+        await asyncio.sleep(22)
+        try:
+            await hub.async_start_rotation_loop()
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Rotation loop startup skipped (%s): %s", hub.mac, err)
 
     entry.async_create_background_task(hass, _initial_sync(), f"idotmatrix_sync_{hub.mac}")
     return True

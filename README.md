@@ -154,17 +154,18 @@ Because the Home Assistant Docker container only mounts `/config`, deploy by cop
 
 Store your panel's BLE MAC address in Home Assistant's `secrets.yaml` (never in git), add the YAML import block or use the Home Assistant UI Bluetooth auto-discovery flow, and copy the example dashboard/automations from [`homeassistant_examples/`](./homeassistant_examples):
 
-* [`homeassistant_examples/configuration.yaml.snippet`](./homeassistant_examples/configuration.yaml.snippet) — Multi-panel `idotmatrix:` YAML list (`Sala`, `Cuarto`, expandable for `Oficina`), `light.all_idotmatrix_panels` group, `input_select`s, and `input_datetime` sleep window helpers
-* [`homeassistant_examples/automations.yaml`](./homeassistant_examples/automations.yaml) — 5-minute rotating 3-screen mirror dashboard (`printer` → `temperature` → `slot3`), daily 24h `sprites.db` refresh, and configurable `01:00–07:00` sleep window schedule
-* [`homeassistant_examples/lovelace_matrix.yaml`](./homeassistant_examples/lovelace_matrix.yaml) — Lovelace dashboard view with Live Matrix Preview, 120-sprite Deck Contact Sheet, master group control, sleep schedule card, and per-room cards
+* [`homeassistant_examples/configuration.yaml.snippet`](./homeassistant_examples/configuration.yaml.snippet) — Multi-panel `idotmatrix:` YAML list (`Sala`, `Cuarto`, expandable for `Oficina`), `light.all_idotmatrix_panels` group, and `input_datetime` sleep window helpers
+* [`homeassistant_examples/automations.yaml`](./homeassistant_examples/automations.yaml) — Daily 24h `sprites.db` refresh and configurable `01:00–07:00` sleep window schedule (each display runs its own independent HA rotation scheduler natively)
+* [`homeassistant_examples/lovelace_matrix.yaml`](./homeassistant_examples/lovelace_matrix.yaml) — 3-tab Lovelace dashboard (`Overview`, `Sprite Deck`, `Schedule & System`)
 
 ### Exposed Entities & Services
 
 * **Entities (per configured panel):**
   * `light.<panel>` — Power ON/OFF, brightness (5–100%), solid RGB color, and built-in clock/effect presets (plus `light.all_idotmatrix_panels` master group)
+  * `select.<panel>_rotation_mode`, `switch.<panel>_auto_rotate`, `number.<panel>_rotation_interval`, `select.<panel>_sprite_topic` — Independent per-display rotation mode, on/off toggle, timer interval (1–60 min), and sprite topic filter (persisted across restarts)
   * `image.<panel>_live_preview` — Crisp 256×256 nearest-neighbor upscaled PNG preview of the current 32×32 frame
   * `image.<panel>_sprite_deck` — Labeled visual contact sheet PNG of all ~120 sprites in today's 24h deck
-  * `select.<panel>_screen` — Quick switch (`Printer Status`, `Room Temperature`, `Random Sprite`, `Maze Solver`, `Clock`, `Home Assistant`)
+  * `select.<panel>_screen` — Instant screen override (`Printer Status`, `Room Temperature`, `Random Sprite`, `Maze Solver`, `Clock`, `Home Assistant`)
   * `switch.<panel>_flip_180`, `switch.<panel>_sleep_schedule` — Rotate screen 180° & opt each panel in/out of the configured sleep window (`01:00–07:00` default)
   * `button.<panel>_next_sprite`, `button.<panel>_refresh_sprite_db`, `button.<panel>_sync_time`, `button.<panel>_freeze_toggle`, and `button.<panel>_reset_clear_storage`
   * `sensor.<panel>_mode` — Current display mode, active screen, sprite metadata/deck count, firmware version, and diagnostics
